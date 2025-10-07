@@ -1,0 +1,327 @@
+import { useState, useEffect } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
+import { ToothChart } from './ToothChart';
+import { DiagnosisForm } from './DiagnosisForm';
+import { TreatmentPlanTable } from './TreatmentPlanTable';
+import { PriceEditor } from './PriceEditor';
+import { PatientType, ToothDiagnosis, Treatment, Priority } from '@/types/dental';
+import { ADULT_TEETH, CHILD_TEETH, getToothType, getToothPosition } from '@/utils/dentalData';
+import { FileText, User } from 'lucide-react';
+import { toast } from 'sonner';
+
+interface FdiTreatmentProps {
+  patientId: string;
+  onDiagnosisUpdate?: () => void;
+}
+
+export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps) => {
+  const [patientType, setPatientType] = useState<PatientType>('adult');
+  const [selectedTeeth, setSelectedTeeth] = useState<string[]>([]);
+  const [diagnoses, setDiagnoses] = useState<ToothDiagnosis[]>([]);
+  const [currentTooth, setCurrentTooth] = useState<string | null>(null);
+  const [customPrices, setCustomPrices] = useState<Record<string, number>>({});
+  const [absentTeeth, setAbsentTeeth] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const teeth = patientType === 'adult' ? ADULT_TEETH : CHILD_TEETH;
+
+  // Charger les diagnostics au montage du composant
+  useEffect(() => {
+    const loadDiagnoses = async () => {
+      try {
+        setIsLoading(true);
+        const { data, error } = await supabase
+          .from('fdi_diagnoses')
+          .select('*')
+          .eq('patient_id', patientId);
+
+        if (error) throw error;
+
+        const loadedDiagnoses = data.map(d => ({
+          id: d.id,
+          toothNumber: d.tooth_number,
+          toothType: d.tooth_type,
+          position: d.position,
+          diagnosis: d.diagnosis,
+          treatments: d.treatments,
+          duration: d.duration,
+          priority: d.priority as Priority,
+          cost: Number(d.cost),
+          notes: d.notes || '',
+          date: d.date
+        }));
+
+        setDiagnoses(loadedDiagnoses);
+      } catch (error) {
+        console.error('Erreur lors du chargement des diagnostics:', error);
+        toast.error('Erreur lors du chargement des données');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadDiagnoses();
+  }, [patientId]);
+
+  const handleToothSelect = (tooth: string, isRightClick?: boolean) => {
+    if (isRightClick) {
+      setAbsentTeeth(prev => 
+        prev.includes(tooth) ? prev.filter(t => t !== tooth) : [...prev, tooth]
+      );
+      // Ne pas retourner ici pour permettre la sélection même si la dent est marquée comme absente
+    }
+
+    // Si c'est un clic droit, on ne fait que marquer la dent comme absente
+    if (isRightClick) return;
+
+    const alreadyDiagnosed = diagnoses.find(d => d.toothNumber === tooth);
+    if (alreadyDiagnosed) {
+      toast.info(`La dent ${tooth} a déjà un diagnostic`);
+      return;
+    }
+    
+    setCurrentTooth(tooth);
+    if (!selectedTeeth.includes(tooth)) {
+      setSelectedTeeth([...selectedTeeth, tooth]);
+    }
+  };
+
+  const handleSaveDiagnosis = (
+    diagnosis: string, 
+    treatments: Treatment[], 
+    priority: Priority,
+    notes: string
+  ) => {
+    if (!currentTooth) return;
+
+    const newDiagnosis: ToothDiagnosis = {
+      id: Date.now().toString(),
+      toothNumber: currentTooth,
+      toothType: getToothType(currentTooth, patientType),
+      position: getToothPosition(currentTooth),
+      diagnosis,
+      treatments: treatments.map(t => t.name),
+      duration: treatments.reduce((acc, t) => acc + t.duration, 0),
+      priority,
+      cost: treatments.reduce((acc, t) => acc + (customPrices[t.name] || t.price), 0),
+      notes,
+      date: new Date().toISOString()
+    };
+
+    setDiagnoses([...diagnoses, newDiagnosis]);
+    setSelectedTeeth(selectedTeeth.filter(t => t !== currentTooth));
+    setCurrentTooth(null);
+    
+    if (onDiagnosisUpdate) {
+      onDiagnosisUpdate();
+    }
+  };
+
+  const handleDeleteDiagnosis = (id: string) => {
+    setDiagnoses(diagnoses.filter(d => d.id !== id));
+    toast.success('Diagnostic supprimé');
+    
+    if (onDiagnosisUpdate) {
+      onDiagnosisUpdate();
+    }
+  };
+
+  const handleUpdatePrices = (newPrices: Record<string, number>) => {
+    setCustomPrices(newPrices);
+    toast.success('Tarifs mis à jour');
+  };
+
+  const handleSaveDiagnosis = async (diagnosis: Omit<ToothDiagnosis, 'id' | 'date'>) => {
+    try {
+      const { data, error } = await supabase
+        .from('fdi_diagnoses')
+        .insert([{
+          patient_id: patientId,
+          tooth_number: diagnosis.toothNumber,
+          tooth_type: diagnosis.toothType,
+          position: diagnosis.position,
+          diagnosis: diagnosis.diagnosis,
+          treatments: diagnosis.treatments,
+          duration: diagnosis.duration,
+          priority: diagnosis.priority,
+          cost: diagnosis.cost,
+          notes: diagnosis.notes
+        }])
+        .select();
+
+      if (error) throw error;
+
+      const newDiagnosis = {
+        ...diagnosis,
+        id: data[0].id,
+        date: data[0].date
+      };
+
+      setDiagnoses(prev => [...prev, newDiagnosis]);
+      setSelectedTeeth(prev => prev.filter(t => t !== diagnosis.toothNumber));
+      setCurrentTooth(null);
+      
+      toast.success('Diagnostic enregistré avec succès');
+      
+      // Appeler la callback si elle existe
+      if (onDiagnosisUpdate) onDiagnosisUpdate();
+    } catch (error) {
+      console.error('Erreur lors de la sauvegarde du diagnostic:', error);
+      toast.error('Erreur lors de la sauvegarde du diagnostic');
+    }
+  };
+
+  const handleDeleteDiagnosis = async (id: string) => {
+    try {
+      const { error } = await supabase
+        .from('fdi_diagnoses')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw error;
+
+      setDiagnoses(prev => prev.filter(d => d.id !== id));
+      toast.success('Diagnostic supprimé avec succès');
+      
+      // Appeler la callback si elle existe
+      if (onDiagnosisUpdate) onDiagnosisUpdate();
+    } catch (error) {
+      console.error('Erreur lors de la suppression du diagnostic:', error);
+      toast.error('Erreur lors de la suppression du diagnostic');
+    }
+  };
+
+  const handleUpdatePrices = (prices: Record<string, number>) => {
+    setCustomPrices(prices);
+  };
+
+  if (isLoading) {
+    return <div className="flex justify-center items-center h-64">Chargement des données...</div>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Plan de traitement FDI</CardTitle>
+          <CardDescription>
+            Sélectionnez les dents et ajoutez des diagnostics
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Tabs defaultValue="adult" onValueChange={(value) => setPatientType(value as PatientType)}>
+            <TabsList className="mb-4">
+              <TabsTrigger value="adult">Adulte (11-48)</TabsTrigger>
+              <TabsTrigger value="child">Enfant (51-85)</TabsTrigger>
+            </TabsList>
+            
+            <div className="space-y-8">
+              {/* Ligne des quadrants supérieurs */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Quadrant supérieur droit */}
+                <div className="border rounded-lg p-4">
+                  <ToothChart
+                    teeth={teeth.filter(t => t.startsWith('1') || t.startsWith('5'))}
+                    selectedTeeth={selectedTeeth}
+                    onToothSelect={handleToothSelect}
+                    quadrantLabel="Quadrant supérieur droit"
+                    isTop={true}
+                    diagnoses={diagnoses}
+                    absentTeeth={absentTeeth}
+                  />
+                </div>
+
+                {/* Quadrant supérieur gauche */}
+                <div className="border rounded-lg p-4">
+                  <ToothChart
+                    teeth={teeth.filter(t => t.startsWith('2') || t.startsWith('6'))}
+                    selectedTeeth={selectedTeeth}
+                    onToothSelect={handleToothSelect}
+                    quadrantLabel="Quadrant supérieur gauche"
+                    isTop={true}
+                    diagnoses={diagnoses}
+                    absentTeeth={absentTeeth}
+                  />
+                </div>
+              </div>
+
+              {/* Ligne des quadrants inférieurs */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Quadrant inférieur gauche */}
+                <div className="border rounded-lg p-4">
+                  <ToothChart
+                    teeth={teeth.filter(t => t.startsWith('3') || t.startsWith('7'))}
+                    selectedTeeth={selectedTeeth}
+                    onToothSelect={handleToothSelect}
+                    quadrantLabel="Quadrant inférieur gauche"
+                    isTop={false}
+                    diagnoses={diagnoses}
+                    absentTeeth={absentTeeth}
+                  />
+                </div>
+
+                {/* Quadrant inférieur droit */}
+                <div className="border rounded-lg p-4">
+                  <ToothChart
+                    teeth={teeth.filter(t => t.startsWith('4') || t.startsWith('8'))}
+                    selectedTeeth={selectedTeeth}
+                    onToothSelect={handleToothSelect}
+                    quadrantLabel="Quadrant inférieur droit"
+                    isTop={false}
+                    diagnoses={diagnoses}
+                    absentTeeth={absentTeeth}
+                  />
+                </div>
+              </div>
+            </div>
+          </Tabs>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-6">
+          <DiagnosisForm
+            toothNumber={currentTooth}
+            onSave={handleSaveDiagnosis}
+            onCancel={() => {
+              setCurrentTooth(null);
+              setSelectedTeeth(selectedTeeth.filter(t => t !== currentTooth));
+            }}
+            customPrices={customPrices}
+          />
+
+          <TreatmentPlanTable
+            diagnoses={diagnoses}
+            onDelete={handleDeleteDiagnosis}
+            customPrices={customPrices}
+          />
+        </div>
+
+        <div className="space-y-6">
+          <PriceEditor onUpdatePrices={handleUpdatePrices} />
+          
+          <Card>
+            <CardHeader>
+              <CardTitle>Actions</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Button className="w-full" variant="outline">
+                <FileText className="mr-2 h-4 w-4" />
+                Exporter le plan de traitement
+              </Button>
+              <Button className="w-full" variant="outline">
+                <User className="mr-2 h-4 w-4" />
+                Voir l'historique du patient
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default FdiTreatment;
