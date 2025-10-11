@@ -65,9 +65,9 @@ export function Appointments() {
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   }, [currentDate]);
 
-  // Heures de travail
+  // Heures de travail (de 8h à 20h)
   const workHours = useMemo(() => {
-    return Array.from({ length: 10 }, (_, i) => 8 + i); // De 8h à 17h
+    return Array.from({ length: 13 }, (_, i) => 8 + i); // De 8h à 20h (13 créneaux)
   }, []);
 
   // Filtrer les rendez-vous par jour

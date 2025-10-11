@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DentalPlan2D } from "@/components/dental/DentalPlan2D";
+import { DentalPlanSelector } from "@/components/dental/DentalPlanSelector";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 
@@ -85,9 +85,9 @@ export default function DentalPlan() {
       </Card>
 
       {selectedPatient && (
-        <DentalPlan2D
+        <DentalPlanSelector
           patientId={selectedPatient}
-          planned={planned as any}
+          planned={planned}
           onChanged={() => loadPlanned(selectedPatient)}
         />
       )}

@@ -1,0 +1,295 @@
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { paymentService, type Payment } from "@/services/paymentService";
+import type { Patient } from "@/services/patientService";
+import { format, parseISO } from "date-fns";
+import { fr } from "date-fns/locale";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Plus, Search, Filter, Download, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { useNavigate } from "react-router-dom";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+
+// Composant pour afficher le badge de statut
+const StatusBadge = ({ status }: { status: string }) => {
+  const statusMap = {
+    paid: { label: 'Payé', variant: 'default' as const },
+    pending: { label: 'En attente', variant: 'outline' as const },
+    cancelled: { label: 'Annulé', variant: 'destructive' as const },
+    partially_paid: { label: 'Partiellement payé', variant: 'secondary' as const },
+  };
+
+  const { label, variant } = statusMap[status as keyof typeof statusMap] || { label: status, variant: 'default' as const };
+
+  return <Badge variant={variant}>{label}</Badge>;
+};
+
+// Interface pour les données de transaction groupées par patient
+interface PatientTransaction {
+  patientId: string;
+  patientName: string;
+  totalAmount: number;
+  totalPaid: number;
+  status: 'paid' | 'pending' | 'cancelled' | 'partially_paid';
+  payments: Payment[];
+  isOpen?: boolean;
+}
+
+export function TransactionsPage() {
+  const navigate = useNavigate();
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  
+  // Récupérer toutes les transactions sans pagination pour le regroupement
+  const { data: allPayments, isLoading } = useQuery({
+    queryKey: ['payments'],
+    queryFn: async () => {
+      const result = await paymentService.getPayments(1000, 1); // Récupérer un grand nombre de transactions
+      return result.data;
+    },
+  });
+
+  // Grouper les transactions par patient
+  const patientTransactions = allPayments?.reduce<PatientTransaction[]>((acc, payment) => {
+    const existingPatient = acc.find(p => p.patientId === payment.patientId);
+    
+    if (existingPatient) {
+      existingPatient.totalAmount += payment.amount;
+      existingPatient.totalPaid += payment.paidAmount || 0;
+      existingPatient.payments.push(payment);
+      
+      // Déterminer le statut global basé sur tous les paiements
+      const hasPending = existingPatient.payments.some(p => p.status === 'pending');
+      const hasCancelled = existingPatient.payments.some(p => p.status === 'cancelled');
+      const hasPartiallyPaid = existingPatient.payments.some(p => p.status === 'partially_paid');
+      const allPaid = existingPatient.payments.every(p => p.status === 'paid');
+      
+      if (hasCancelled) {
+        existingPatient.status = 'cancelled';
+      } else if (hasPending) {
+        existingPatient.status = 'pending';
+      } else if (hasPartiallyPaid) {
+        existingPatient.status = 'partially_paid';
+      } else if (allPaid) {
+        existingPatient.status = 'paid';
+      }
+    } else {
+      acc.push({
+        patientId: payment.patientId,
+        patientName: payment.patient 
+          ? `${payment.patient.first_name} ${payment.patient.last_name}` 
+          : `Patient ${payment.patientId}`,
+        totalAmount: payment.amount,
+        totalPaid: payment.paidAmount || 0,
+        status: payment.status,
+        payments: [payment],
+        isOpen: false
+      });
+    }
+    
+    return acc;
+  }, [] as PatientTransaction[]) || [];
+
+  // Formater le montant en MAD
+  const formatAmount = (amount: number) => {
+    return new Intl.NumberFormat('fr-MA', {
+      style: 'currency',
+      currency: 'MAD',
+      minimumFractionDigits: 2
+    }).format(amount);
+  };
+
+  // Formater la date en français
+  const formatDate = (dateString: string) => {
+    const date = parseISO(dateString);
+    return format(date, 'PPP', { locale: fr });
+  };
+  
+  // Basculer l'expansion d'une ligne
+  const toggleRow = (patientId: string) => {
+    setExpandedRows(prev => ({
+      ...prev,
+      [patientId]: !prev[patientId]
+    }));
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col space-y-4 md:flex-row md:items-center md:justify-between md:space-y-0">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">Transactions</h2>
+          <p className="text-sm text-muted-foreground">
+            Liste des paiements groupés par patient
+          </p>
+        </div>
+        <div className="flex items-center space-x-2">
+          <Button variant="outline" size="sm" className="h-10">
+            <Download className="mr-2 h-4 w-4" />
+            Exporter
+          </Button>
+          <Button onClick={() => navigate('/payments/transactions/new')}>
+            <Plus className="mr-2 h-4 w-4" />
+            Nouveau paiement
+          </Button>
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-col space-y-4 md:flex-row md:items-center md:justify-between md:space-y-0">
+            <CardTitle className="text-lg">Paiements par patient</CardTitle>
+            <div className="flex space-x-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  type="search"
+                  placeholder="Rechercher un patient..."
+                  className="pl-8 w-[200px] md:w-[300px]"
+                />
+              </div>
+              <Button variant="outline" size="sm" className="h-10">
+                <Filter className="mr-2 h-4 w-4" />
+                Filtres
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Patient</TableHead>
+                  <TableHead>Montant total</TableHead>
+                  <TableHead>Montant payé</TableHead>
+                  <TableHead>Reste à payer</TableHead>
+                  <TableHead>Statut</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {patientTransactions.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                      Aucune transaction trouvée
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  patientTransactions.map((patientTx) => (
+                    <React.Fragment key={`patient-${patientTx.patientId}`}>
+                      <TableRow className="bg-muted/50">
+                        <TableCell className="font-medium">
+                          <div className="flex items-center space-x-2">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-6 w-6 p-0"
+                              onClick={() => toggleRow(patientTx.patientId)}
+                            >
+                              {expandedRows[patientTx.patientId] ? (
+                                <ChevronDown className="h-4 w-4" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4" />
+                              )}
+                            </Button>
+                            <span>{patientTx.patientName}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-medium">
+                          {formatAmount(patientTx.totalAmount)}
+                        </TableCell>
+                        <TableCell>{formatAmount(patientTx.totalPaid)}</TableCell>
+                        <TableCell className={patientTx.totalAmount > patientTx.totalPaid ? 'text-red-500 font-medium' : ''}>
+                          {formatAmount(patientTx.totalAmount - patientTx.totalPaid)}
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge status={patientTx.status} />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => navigate(`/patients/${patientTx.patientId}`)}
+                          >
+                            Profil
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                      
+                      {/* Détails des paiements */}
+                      <TableRow key={`details-${patientTx.patientId}`} className={expandedRows[patientTx.patientId] ? '' : 'hidden'}>
+                        <TableCell colSpan={6} className="p-0">
+                          <div className="border-t bg-white dark:bg-gray-900">
+                            <div className="p-4">
+                              <h4 className="font-medium mb-3 flex items-center">
+                                <FileText className="h-4 w-4 mr-2" />
+                                Détails des paiements
+                              </h4>
+                              <div className="space-y-3">
+                                {patientTx.payments.map((payment) => (
+                                  <div key={`payment-${payment.id}`} className="border rounded-lg p-3">
+                                    <div className="flex justify-between items-start">
+                                      <div>
+                                        <p className="font-medium capitalize">{payment.type}</p>
+                                        <p className="text-sm text-muted-foreground">
+                                          {formatDate(payment.date)}
+                                        </p>
+                                      </div>
+                                      <div className="text-right">
+                                        <p className="font-medium">{formatAmount(payment.amount)}</p>
+                                        {payment.paidAmount !== undefined && payment.paidAmount > 0 && (
+                                          <p className="text-sm">
+                                            Payé: {formatAmount(payment.paidAmount)}
+                                          </p>
+                                        )}
+                                        <StatusBadge status={payment.status} />
+                                      </div>
+                                    </div>
+                                    {payment.notes && (
+                                      <p className="text-sm mt-2 text-muted-foreground">
+                                        {payment.notes}
+                                      </p>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    </React.Fragment>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

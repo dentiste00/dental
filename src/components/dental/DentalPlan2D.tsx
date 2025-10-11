@@ -153,22 +153,37 @@ interface DentalPlan2DProps {
   patientType?: 'adult' | 'child';
 }
 
+// Dents définitives (adultes) - Vue du patient (de gauche à droite)
 const FDI_PERMANENT: number[] = [
+  // Maxillaire (haut) - De la 18 à la 11 (de gauche à droite)
   18,17,16,15,14,13,12,11,
-  21,22,23,24,25,26,27,28,
-  48,47,46,45,44,43,42,41,
-  31,32,33,34,35,36,37,38,
+  // Mandibule (bas) - De la 48 à la 41 (de gauche à droite)
+  48,47,46,45,44,43,42,41
 ];
 
-// Dents temporaires (enfant) selon FDI: 51-55, 61-65, 71-75, 81-85
+// Dents temporaires (enfant) - Vue du patient (de gauche à droite)
 const FDI_DECIDUOUS: number[] = [
+  // Maxillaire (haut) - De la 55 à la 51 (de gauche à droite)
   55,54,53,52,51,
-  61,62,63,64,65,
-  85,84,83,82,81,
-  71,72,73,74,75,
+  // Mandibule (bas) - De la 85 à la 81 (de gauche à droite)
+  85,84,83,82,81
 ];
 
-export function DentalPlan2D({ patientId, planned, onChanged, patientType }: DentalPlan2DProps) {
+// Mappage des dents de lait vers les dents définitives
+const DECIDUOUS_TO_PERMANENT: Record<number, number> = {
+  // Maxillaire droit (55-51) → (18-11)
+  55: 18, 54: 17, 53: 16, 52: 15, 51: 11,
+  // Maxillaire gauche (61-65) → (21-25)
+  61: 21, 62: 22, 63: 23, 64: 24, 65: 25,
+  // Mandibule droite (85-81) → (48-41)
+  85: 48, 84: 47, 83: 46, 82: 45, 81: 41,
+  // Mandibule gauche (71-75) → (31-35)
+  71: 31, 72: 32, 73: 33, 74: 34, 75: 35
+};
+
+export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adult' }: DentalPlan2DProps) {
+  const isChild = patientType === 'child';
+  const teethNumbers = isChild ? FDI_DECIDUOUS : FDI_PERMANENT;
   const [enabled, setEnabled] = useState(true); // Start with editing enabled by default
   const [scope, setScope] = useState<'tooth' | 'global'>('tooth');
   const [selectedTooth, setSelectedTooth] = useState<number | undefined>(undefined);
@@ -179,7 +194,7 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType }: Den
   const { toast } = useToast();
 
   // Fetch patient type if not provided (still needed for other logic)
-  const [patientTypeState, setPatientTypeState] = useState<'adult' | 'child'>(patientType || 'adult');
+  const [patientTypeState, setPatientTypeState] = useState<'adult' | 'child'>(patientType);
 
   useEffect(() => {
     if (!patientType) {
@@ -197,9 +212,29 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType }: Den
     }
   }, [patientId, patientType]);
 
-  // No encoding needed - use FDI numbers directly up to 99
-  const encodeToothNumber = (toothNumber: number): number => {
-    return toothNumber;
+  // Fonction pour déterminer le type de dent en fonction du numéro FDI
+  const getToothType = (toothNumber: number) => {
+    // Pour les dents de lait, on utilise la dent définitive correspondante pour la logique
+    const toothToCheck = isChild && toothNumber in DECIDUOUS_TO_PERMANENT 
+      ? DECIDUOUS_TO_PERMANENT[toothNumber as keyof typeof DECIDUOUS_TO_PERMANENT] 
+      : toothNumber;
+      
+    const lastDigit = toothToCheck % 10;
+    
+    if (isChild) {
+      // Logique pour les dents de lait
+      if ([1, 2].includes(lastDigit)) return 'Incisive de lait';
+      if (lastDigit === 3) return 'Canine de lait';
+      if ([4, 5, 6, 7, 8].includes(lastDigit)) return 'Molaire de lait';
+    } else {
+      // Logique pour les dents définitives
+      if ([1, 2].includes(lastDigit)) return 'Incisive';
+      if (lastDigit === 3) return 'Canine';
+      if ([4, 5].includes(lastDigit)) return 'Prémolaire';
+      if ([6, 7, 8].includes(lastDigit)) return 'Molaire';
+    }
+    
+    return 'Autre';
   };
 
   const abbrev = (t: PlanType): string => {
@@ -245,7 +280,7 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType }: Den
     const adultMap = new Map<number, PlanItem[]>();
     const childMap = new Map<number, PlanItem[]>();
 
-    planned.forEach(p => {
+    planned.forEach((p: PlanItem) => {
       const toothNumber = p.tooth_number;
 
       // Dents adultes (11-48) - using real FDI numbers
@@ -294,7 +329,7 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType }: Den
 
     const dataToInsert = {
       patient_id: patientId,
-      tooth_number: scope === 'global' ? 1 : encodeToothNumber(selectedTooth as number),
+      tooth_number: scope === 'global' ? 1 : selectedTooth as number,
       treatment_type: type,
       treatment_date: date,
       notes: `${scope === 'global' ? '[GLOBAL-PLAN]' : '[PLAN]'} ${notes || ''}`.trim(),
@@ -338,166 +373,152 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType }: Den
     }
   };
 
+  // Fonction pour obtenir le nom complet d'une dent
+  const getToothName = (toothNumber: number) => {
+    const lastDigit = toothNumber % 10;
+    const quadrant = Math.floor(toothNumber / 10);
+    
+    let position = '';
+    if (quadrant === 1 || quadrant === 2) {
+      position = 'supérieure';
+    } else {
+      position = 'inférieure';
+    }
+    
+    let side = '';
+    if (quadrant === 1 || quadrant === 4) {
+      side = 'droite';
+    } else {
+      side = 'gauche';
+    }
+    
+    // Pour les dents de lait, on précise qu'il s'agit d'une dent de lait
+    const isDeciduous = toothNumber >= 51 && toothNumber <= 85;
+    const milkToothSuffix = isDeciduous ? ' de lait' : '';
+    
+    return `${getToothType(toothNumber)}${milkToothSuffix} ${position} ${side}`;
+  };
+
+  const renderTeeth = () => {
+    const renderTooth = (toothNumber: number) => {
+      const isDeciduous = toothNumber >= 51 && toothNumber <= 85;
+      const permanentTooth = isDeciduous ? DECIDUOUS_TO_PERMANENT[toothNumber as keyof typeof DECIDUOUS_TO_PERMANENT] : null;
+      
+      // Obtenir les traitements pour cette dent
+      const treatments = isChild 
+        ? [...(grouped.child.get(toothNumber) || [])]
+        : [...(grouped.adult.get(toothNumber) || [])];
+      
+      // Si c'est une dent de lait, on ajoute aussi les traitements de la dent définitive correspondante
+      if (isDeciduous && permanentTooth) {
+        const permanentTreatments = grouped.adult.get(permanentTooth) || [];
+        treatments.push(...permanentTreatments);
+      }
+      
+      return (
+        <div key={toothNumber} className="flex flex-col items-center">
+          <div className="text-xs font-medium mb-1">
+            {toothNumber}
+            {isDeciduous && permanentTooth && (
+              <span className="text-xs text-gray-500 ml-1">
+                ({permanentTooth})
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => openAdd(toothNumber)}
+            className={`w-10 h-10 rounded border ${
+              (!enabled || scope === 'global') 
+                ? 'bg-muted/50 cursor-not-allowed' 
+                : 'bg-background hover:bg-muted'
+            } transition-colors flex items-center justify-center`}
+            title={`${getToothName(toothNumber)} - ${
+              (!enabled || scope === 'global') 
+                ? 'Édition désactivée' 
+                : 'Ajouter au plan'
+            }`}
+            disabled={!enabled || scope === 'global'}
+          >
+            <span className="text-xs font-semibold">{toothNumber}</span>
+          </button>
+          <div className="flex flex-wrap gap-1 justify-center min-h-5">
+            {treatments.map((p) => (
+              <span key={p.id} className="relative">
+                <Badge 
+                  style={{ 
+                    backgroundColor: planColors[p.treatment_type] || '#ced4da',
+                    opacity: isDeciduous && p.tooth_number === permanentTooth ? 0.7 : 1
+                  }}
+                  title={`${p.treatment_type} (${p.notes || 'sans note'})`}
+                >
+                  {abbrev(p.treatment_type)}
+                </Badge>
+                <button 
+                  className="absolute -top-2 -right-2" 
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(p.id);
+                  }} 
+                  title="Supprimer"
+                >
+                  <X className="w-3 h-3 text-destructive" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    };
+    
+    // Séparer les dents du haut (maxillaire) et du bas (mandibule)
+    const upperTeeth = teethNumbers.filter(num => 
+      isChild 
+        ? num >= 51 && num <= 65  // Dents de lait du haut (51-55 droite, 61-65 gauche)
+        : (num >= 11 && num <= 18) || (num >= 21 && num <= 28)  // Dents adultes du haut
+    );
+    
+    const lowerTeeth = teethNumbers.filter(num => 
+      isChild
+        ? (num >= 71 && num <= 75) || (num >= 81 && num <= 85)  // Dents de lait du bas
+        : (num >= 31 && num <= 38) || (num >= 41 && num <= 48)  // Dents adultes du bas
+    );
+    
+    return (
+      <div className="flex flex-col gap-4 max-w-4xl mx-auto">
+        {/* En-tête Maxillaire */}
+        <div className="text-center">
+          <h3 className="text-sm font-semibold text-blue-800">MAXILLAIRE (HAUT)</h3>
+        </div>
+        
+        {/* Dents du haut - Maxillaire */}
+        <div className="flex justify-center gap-1">
+          {upperTeeth.map(renderTooth)}
+        </div>
+        
+        {/* Ligne de séparation */}
+        <div className="h-px bg-gray-200 my-2 w-full"></div>
+        
+        {/* En-tête Mandibule */}
+        <div className="text-center">
+          <h3 className="text-sm font-semibold text-blue-800">MANDIBULAIRE (BAS)</h3>
+        </div>
+        
+        {/* Dents du bas - Mandibule */}
+        <div className="flex justify-center gap-1">
+          {lowerTeeth.map(renderTooth)}
+        </div>
+      </div>
+    );
+  };
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Plan de traitement (schéma 2D)</CardTitle>
+        <CardTitle>Plan de traitement</CardTitle>
+        <CardDescription>Gérez le plan de traitement dentaire du patient</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="flex flex-col lg:flex-row gap-6">
-          {/* Colonne gauche: options & légende */}
-          <div className="w-full lg:w-64 space-y-4">
-            <div className="p-3 border rounded-md">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">Activer l'édition</span>
-                <div className="flex gap-2">
-                  {enabled ? (
-                    <Button
-                      variant="default"
-                      size="sm"
-                      onClick={() => setEnabled(false)} // Disable editing when clicked
-                    >
-                      Désactiver
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEnabled(true)} // Re-enable editing when clicked
-                    >
-                      Réactiver
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <div className="mt-3">
-                <Label className="text-sm">Dentition</Label>
-              </div>
-              <div className="mt-3">
-                <Label className="text-sm">Portée</Label>
-                <div className="mt-2 flex gap-2">
-                  <Button size="sm" variant={scope === 'tooth' ? 'default' : 'outline'} onClick={() => setScope('tooth')}>Par dent</Button>
-                  <Button size="sm" variant={scope === 'global' ? 'default' : 'outline'} onClick={() => setScope('global')}>Globale</Button>
-                </div>
-                <div className="mt-2">
-                  <Button size="sm" className="w-full" onClick={openGlobalAdd} disabled={!enabled}>Ajouter plan global</Button>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3 border rounded-md max-h-[420px] overflow-auto">
-              <p className="text-sm font-semibold mb-2">Légende</p>
-              <div className="space-y-3 text-sm">
-                {PLAN_GROUPS.map((group) => (
-                  <div key={group.title}>
-                    <p className="text-xs font-semibold text-muted-foreground mb-1">{group.title}</p>
-                    <div className="grid grid-cols-1 gap-1">
-                      {group.items.map((t) => (
-                        <div key={t} className="flex items-center gap-2">
-                          <span className="w-4 h-4 rounded" style={{ backgroundColor: planColors[t] || '#ced4da' }} /> {t}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Colonne droite: plans globaux + grilles dentaires (both adult and child schemas) */}
-          <div className="flex-1">
-            {/* Plans globaux */}
-            {globalPlans.length > 0 && (
-              <div className="mb-4 p-3 border rounded-md">
-                <p className="text-sm font-semibold mb-2">Plans globaux (bouche entière)</p>
-                <div className="flex flex-wrap gap-2">
-                  {globalPlans.map((p) => (
-                    <span key={p.id} className="relative">
-                      <Badge style={{ backgroundColor: planColors[p.treatment_type] || '#ced4da' }}>
-                        {p.treatment_type}
-                      </Badge>
-                      <button className="absolute -top-2 -right-2" onClick={() => handleDelete(p.id)} title="Supprimer">
-                        <X className="w-3 h-3 text-destructive" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Both adult and child dental schemas displayed together */}
-            <div className="mb-6">
-              <div className="mb-2 flex justify-between text-xs text-muted-foreground">
-                <span>DROITE</span>
-                <span>ADULTE</span>
-                <span>GAUCHE</span>
-              </div>
-              <div className={`grid ${scope === 'global' ? 'opacity-60' : ''}`} style={{ gridTemplateColumns: `repeat(16, minmax(2rem, 3rem))`, gap: '0.5rem' }}>
-                {FDI_PERMANENT.map((tooth, idx, arr) => (
-                  <div key={tooth} className="flex flex-col items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openAdd(tooth)}
-                      className={`w-10 h-10 rounded border ${(!enabled || scope==='global') ? 'bg-muted/50 cursor-not-allowed' : 'bg-background hover:bg-muted'} transition-colors flex items-center justify-center`}
-                      title={`Dent ${tooth} - ${(!enabled || scope==='global') ? 'Edition désactivée' : 'Ajouter au plan'}`}
-                      disabled={!enabled || scope==='global'}
-                    >
-                      <span className="text-xs font-semibold">{tooth}</span>
-                    </button>
-                    <div className="flex flex-wrap gap-1 justify-center min-h-5">
-                      {(grouped.adult.get(tooth) || []).map((p) => (
-                        <span key={p.id} className="relative">
-                          <Badge style={{ backgroundColor: planColors[p.treatment_type] || '#ced4da' }}>
-                            {abbrev(p.treatment_type)}
-                          </Badge>
-                          <button className="absolute -top-2 -right-2" onClick={() => handleDelete(p.id)} title="Supprimer">
-                            <X className="w-3 h-3 text-destructive" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Child dental schema displayed below adult schema */}
-            <div>
-              <div className="mb-2 flex justify-between text-xs text-muted-foreground">
-                <span>DROITE</span>
-                <span>ENFANT</span>
-                <span>GAUCHE</span>
-              </div>
-              <div className={`grid ${scope === 'global' ? 'opacity-60' : ''}`} style={{ gridTemplateColumns: `repeat(10, minmax(2rem, 3rem))`, gap: '0.5rem' }}>
-                {FDI_DECIDUOUS.map((tooth, idx, arr) => (
-                  <div key={tooth} className="flex flex-col items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openAdd(tooth)}
-                      className={`w-10 h-10 rounded border ${(!enabled || scope==='global') ? 'bg-muted/50 cursor-not-allowed' : 'bg-background hover:bg-muted'} transition-colors flex items-center justify-center`}
-                      title={`Dent ${tooth} - ${(!enabled || scope==='global') ? 'Edition désactivée' : 'Ajouter au plan'}`}
-                      disabled={!enabled || scope==='global'}
-                    >
-                      <span className="text-xs font-semibold">{tooth}</span>
-                    </button>
-                    <div className="flex flex-wrap gap-1 justify-center min-h-5">
-                      {(grouped.child.get(tooth) || []).map((p) => (
-                        <span key={p.id} className="relative">
-                          <Badge style={{ backgroundColor: planColors[p.treatment_type] || '#ced4da' }}>
-                            {abbrev(p.treatment_type)}
-                          </Badge>
-                          <button className="absolute -top-2 -right-2" onClick={() => handleDelete(p.id)} title="Supprimer">
-                            <X className="w-3 h-3 text-destructive" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        {renderTeeth()}
 
         {/* Liste des traitements ajoutés - même format que la partie médicale */}
         <div className="mt-6">
