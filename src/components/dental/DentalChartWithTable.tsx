@@ -2,7 +2,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { OcclusiveView } from "./OcclusiveView";
+import { ToothDiagnosis } from "@/types/dental";
 
 interface Treatment {
   id: string;
@@ -18,6 +20,8 @@ interface DentalChartWithTableProps {
   treatments: Treatment[];
   onToothClick?: (toothNumber: number) => void;
   selectedTeeth?: number[];
+  globalLabel?: string; // Nom de traitement global à afficher (optionnel)
+  disableInteractions?: boolean; // Désactiver sélection/animations (ex: traitement global)
 }
 
 // Configuration des dents avec leurs positions et propriétés (vue du patient)
@@ -45,7 +49,7 @@ const TEETH_CONFIG = {
   lowerLeftBaby: [71, 72, 73, 74, 75]
 };
 
-export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWithTableProps): JSX.Element {
+export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: selectedTeethProp, globalLabel, disableInteractions }: DentalChartWithTableProps): JSX.Element {
   // Grouper les traitements par numéro de dent
   const treatmentsByTooth = treatments.reduce((acc, treatment) => {
     if (!acc[treatment.tooth_number]) {
@@ -82,6 +86,8 @@ export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWi
   const [selectedTeeth, setSelectedTeeth] = useState<number[]>([]);
   const [greyTeeth, setGreyTeeth] = useState<number[]>([]);
   const [isMultiSelect, setIsMultiSelect] = useState(false);
+  // Absences marquées manuellement (clic droit depuis la vue occlusale)
+  const [manualAbsent, setManualAbsent] = useState<string[]>([]);
 
   // Fonction pour rendre une seule dent
   const handleToothClick = (toothNumber: number, event: React.MouseEvent) => {
@@ -163,112 +169,110 @@ export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWi
     );
   };
 
-  // Fonction pour rendre une rangée de dents
-  const renderTeethRow = (teeth: readonly number[], className = '') => {
-    return (
-      <div className={cn('flex', className)}>
-        {teeth.map((toothNumber) => renderTooth(toothNumber))}
-      </div>
-    );
+
+  // Convertir les traitements en diagnoses pour OcclusiveView
+  const convertToDiagnoses = (): ToothDiagnosis[] => {
+    return treatments.map((t, idx) => ({
+      id: t.id || `temp-${idx}`,
+      toothNumber: t.tooth_number.toString(),
+      toothType: 'permanent',
+      position: 'standard',
+      diagnosis: t.status === 'completed' ? 'Traité' : 'En cours',
+      treatments: [t.treatment_type],
+      duration: 30,
+      priority: 'medium' as const,
+      cost: t.price || 0,
+      date: t.treatment_date,
+    }));
   };
 
-  // Fonction pour rendre une rangée de dents centrée
-  const renderCenteredTeeth = (
-    leftTeeth: readonly number[], 
-    centerTeeth: readonly number[], 
-    rightTeeth: readonly number[], 
-    className = ''
-  ) => {
-    return (
-      <div className={cn('flex justify-center items-center', className)}>
-        <div className="flex">
-          {leftTeeth.map((toothNumber) => renderTooth(toothNumber))}
-        </div>
-        <div className="flex mx-2">
-          {centerTeeth.map((toothNumber) => renderTooth(toothNumber))}
-        </div>
-        <div className="flex">
-          {rightTeeth.map((toothNumber) => renderTooth(toothNumber))}
-        </div>
-      </div>
-    );
-  };
+  const diagnoses = convertToDiagnoses();
+  const absentTeethList = treatments
+    .filter(t => t.treatment_type === 'Extraction simple' && t.status === 'completed')
+    .map(t => t.tooth_number.toString());
+  // Fusionner les extractions enregistrées et les absences marquées manuellement
+  const combinedAbsentTeeth = Array.from(new Set([...(absentTeethList || []), ...manualAbsent]));
 
-  // Fonction pour rendre le plan dentaire
-  const renderDentalChart = () => {
-    return (
-      <div className="w-full max-w-3xl mx-auto">
-        {/* En-tête */}
-        <div className="text-center mb-2">
-          <h3 className="text-sm font-semibold text-blue-800">MAXILLAIRE (HAUT)</h3>
-        </div>
-        
-        {/* Dents définitives supérieures */}
-        <div className="flex justify-center">
-          <div className="w-full">
-            <div className="flex justify-between items-center mb-1 px-2">
-              <span className="text-xs text-gray-500">DROITE</span>
-              <span className="text-xs text-gray-500">GAUCHE</span>
-            </div>
-            <div className="flex justify-center">
-              <div className="flex space-x-1">
-                {renderTeethRow([...TEETH_CONFIG.upperRight])}
-                {renderTeethRow(TEETH_CONFIG.upperLeft, 'ml-4')}
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        {/* Dents de lait supérieures */}
-        <div className="flex justify-center my-1">
-          <div className="w-1/2 border-t-2 border-blue-100 pt-2">
-            <div className="flex justify-center">
-              <div className="flex space-x-1">
-                {renderTeethRow([...TEETH_CONFIG.upperRightBaby])}
-                {renderTeethRow(TEETH_CONFIG.upperLeftBaby, 'ml-1')}
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        {/* Ligne de séparation */}
-        <div className="h-px bg-gray-200 my-2 w-full"></div>
-        
-        {/* Dents de lait inférieures */}
-        <div className="flex justify-center my-1">
-          <div className="w-1/2 border-b-2 border-blue-100 pb-2">
-            <div className="flex justify-center">
-              <div className="flex space-x-1">
-                {renderTeethRow([...TEETH_CONFIG.lowerRightBaby])}
-                {renderTeethRow(TEETH_CONFIG.lowerLeftBaby, 'ml-1')}
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        {/* Dents définitives inférieures */}
-        <div className="flex justify-center mt-1">
-          <div className="w-full">
-            <div className="flex justify-between items-center mt-1 px-2">
-              <span className="text-xs text-gray-500">GAUCHE</span>
-              <span className="text-xs text-gray-500">DROITE</span>
-            </div>
-            <div className="flex justify-center">
-              <div className="flex space-x-1">
-                {renderTeethRow([...TEETH_CONFIG.lowerRight])}
-                {renderTeethRow(TEETH_CONFIG.lowerLeft, 'ml-4')}
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        {/* Pied de page */}
-        <div className="text-center mt-2">
-          <h3 className="text-sm font-semibold text-blue-800">MANDIBULAIRE (BAS)</h3>
-        </div>
-      </div>
+  // Calculer tous les traitements globaux possibles d'abord
+  const allGlobalTreatments = useMemo(() => {
+    const globalTypes = [
+      'Détartrage', 
+      'Blanchiment par gouttières', 
+      'Blanchiment',
+      'Bridge zircone',
+      'Bridge', 
+      'Bague', 
+      'Extraction', 
+      'Dévitalisation'
+    ];
+    return globalTypes.filter(type => 
+      treatments.some(t => t.treatment_type === type || t.treatment_type.includes(type))
     );
-  };
+  }, [treatments]);
+
+  // Séparer animations et interactions
+  const disableInteractionsCompletely = Boolean(disableInteractions);
+  // Masquer les animations bleues SEULEMENT en mode "Appliquer à toutes les dents"
+  const hideBlueHighlights = Boolean(disableInteractions);
+
+  const displayRows = useMemo(() => {
+    let rows = [...treatments];
+    let aggregatedRows: Treatment[] = [];
+    
+    // Traiter tous les traitements globaux, pas seulement celui actuel
+    allGlobalTreatments.forEach(treatmentType => {
+      const matchingTreatments = rows.filter(r => {
+        // Correspondance exacte pour éviter les confusions entre types similaires
+        if (treatmentType === 'Blanchiment par gouttières') {
+          return r.treatment_type === 'Blanchiment par gouttières';
+        } else if (treatmentType === 'Blanchiment') {
+          return r.treatment_type === 'Blanchiment';
+        } else if (treatmentType === 'Bridge zircone') {
+          return r.treatment_type === 'Bridge zircone';
+        } else if (treatmentType === 'Bridge') {
+          return r.treatment_type === 'Bridge';
+        } else {
+          return r.treatment_type === treatmentType || r.treatment_type.includes(treatmentType);
+        }
+      });
+      if (matchingTreatments.length > 0) {
+        // Créer une ligne agrégée pour ce type de traitement
+        const priceSum = matchingTreatments.reduce((s, r) => s + Number(r.price ?? 0), 0);
+        const paidSum = matchingTreatments.reduce((s, r) => s + Number(r.amount_paid ?? 0), 0);
+        const remaining = priceSum - paidSum;
+        const mostRecent = matchingTreatments[0];
+        
+        const globalRow: Treatment = {
+          id: `global-${treatmentType}-${mostRecent.id}`,
+          tooth_number: 0, // Sera affiché comme "N"
+          treatment_type: treatmentType,
+          treatment_date: mostRecent.treatment_date,
+          price: priceSum,
+          amount_paid: paidSum,
+          status: remaining <= 0 ? 'paid' : (mostRecent.status || 'pending'),
+        } as Treatment;
+        
+        aggregatedRows.push(globalRow);
+        // Retirer les traitements individuels de ce type avec la même logique de correspondance
+        rows = rows.filter(r => {
+          if (treatmentType === 'Blanchiment par gouttières') {
+            return r.treatment_type !== 'Blanchiment par gouttières';
+          } else if (treatmentType === 'Blanchiment') {
+            return r.treatment_type !== 'Blanchiment';
+          } else if (treatmentType === 'Bridge zircone') {
+            return r.treatment_type !== 'Bridge zircone';
+          } else if (treatmentType === 'Bridge') {
+            return r.treatment_type !== 'Bridge';
+          } else {
+            return !r.treatment_type.includes(treatmentType);
+          }
+        });
+      }
+    });
+    
+    // Ajouter les lignes agrégées au début + les autres traitements
+    return [...aggregatedRows, ...rows];
+  }, [treatments, allGlobalTreatments]);
 
 
   return (
@@ -296,15 +300,33 @@ export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWi
         </div>
       </div>
       <div className="p-4">
-        {/* Plan dentaire */}
-        <div className="bg-white rounded-lg p-4">
-          {renderDentalChart()}
-        </div>
+        {/* Mise en page côte à côte : Plan dentaire à gauche, tableau à droite */}
+        <div className="flex flex-col lg:flex-row gap-6">
+          {/* Plan dentaire - Vue occlusale vectorielle (partie gauche, plus large) */}
+          <div className="flex-1 lg:w-2/3">
+            <div className="bg-white rounded-lg p-4 border border-gray-100 relative">
+              <OcclusiveView
+                diagnoses={hideBlueHighlights ? [] : diagnoses}
+                absentTeeth={combinedAbsentTeeth}
+                selectedTeeth={hideBlueHighlights ? [] : (selectedTeethProp ?? selectedTeeth).map(n => n.toString())}
+                onToothSelect={disableInteractionsCompletely ? undefined : (tooth) => {
+                  // Propager au parent pour gérer l'ouverture du formulaire
+                  onToothClick?.(parseInt(tooth, 10));
+                }}
+                onToothRightClick={disableInteractionsCompletely ? undefined : (tooth) => {
+                  setManualAbsent(prev => prev.includes(tooth) ? prev.filter(t => t !== tooth) : [...prev, tooth]);
+                }}
+                showBabyTeeth={true}
+                globalLabel={globalLabel}
+                globalLabels={allGlobalTreatments}
+              />
+            </div>
+          </div>
 
-        {/* Tableau des traitements */}
-        <div className="mt-6">
-          <h3 className="text-lg font-semibold mb-3 text-blue-800">Détail des traitements</h3>
-          <div className="border rounded-md overflow-hidden">
+          {/* Tableau des traitements (partie droite) */}
+          <div className="flex-1 lg:w-1/3">
+            <h3 className="text-lg font-semibold mb-3 text-blue-800">Détail des traitements</h3>
+            <div className="border rounded-md overflow-hidden max-h-[600px] overflow-y-auto">
             <Table>
               <TableHeader className="bg-blue-50">
                 <TableRow>
@@ -317,10 +339,10 @@ export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWi
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {treatments.length > 0 ? (
-                  treatments.map((treatment) => (
+                {displayRows.length > 0 ? (
+                  displayRows.map((treatment) => (
                     <TableRow key={treatment.id}>
-                      <TableCell className="font-medium">{treatment.tooth_number}</TableCell>
+                      <TableCell className="font-medium">{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
                       <TableCell>
                         {treatment.treatment_date ? new Date(treatment.treatment_date).toLocaleDateString() : "—"}
                       </TableCell>
@@ -341,22 +363,23 @@ export function DentalChartWithTable({ treatments, onToothClick }: DentalChartWi
                     </TableCell>
                   </TableRow>
                 )}
-                {treatments.length > 0 && (
+                {displayRows.length > 0 && (
                   <TableRow className="bg-gray-50 font-semibold">
                     <TableCell colSpan={3} className="text-right">TOTAL</TableCell>
                     <TableCell className="text-right">
-                      {treatments.reduce((sum, t) => sum + Number(t.price ?? 0), 0).toFixed(2)} €
+                      {displayRows.reduce((sum, t) => sum + Number(t.price ?? 0), 0).toFixed(2)} €
                     </TableCell>
                     <TableCell className="text-right">
-                      {treatments.reduce((sum, t) => sum + Number(t.amount_paid ?? 0), 0).toFixed(2)} €
+                      {displayRows.reduce((sum, t) => sum + Number(t.amount_paid ?? 0), 0).toFixed(2)} €
                     </TableCell>
                     <TableCell className="text-right">
-                      {treatments.reduce((sum, t) => sum + (Number(t.price ?? 0) - Number(t.amount_paid ?? 0)), 0).toFixed(2)} €
+                      {displayRows.reduce((sum, t) => sum + (Number(t.price ?? 0) - Number(t.amount_paid ?? 0)), 0).toFixed(2)} €
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
+            </div>
           </div>
         </div>
       </div>

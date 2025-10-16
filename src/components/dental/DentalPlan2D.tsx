@@ -276,6 +276,17 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
     return planned.filter(p => p.notes?.includes('[GLOBAL-PLAN]'));
   }, [planned]);
 
+  // Dernier plan global (par date)
+  const latestGlobalPlan = useMemo(() => {
+    if (!globalPlans || globalPlans.length === 0) return null;
+    const sorted = [...globalPlans].sort((a, b) => {
+      const da = a.treatment_date ? new Date(a.treatment_date).getTime() : 0;
+      const db = b.treatment_date ? new Date(b.treatment_date).getTime() : 0;
+      return db - da;
+    });
+    return sorted[0];
+  }, [globalPlans]);
+
   const grouped = useMemo(() => {
     const adultMap = new Map<number, PlanItem[]>();
     const childMap = new Map<number, PlanItem[]>();
@@ -318,6 +329,34 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
     setNotes("");
     setScope("global");
     setOpen(true);
+  };
+
+  // ---- Helpers: positions en arc pour l'affichage 2D ----
+  const degreesToRadians = (deg: number) => (deg * Math.PI) / 180;
+
+  /**
+   * Calcule des positions sur un arc (semi-cercle) pour n éléments
+   * - startDeg, endDeg en degrés (ex: -80 à 80)
+   * - radius en pixels
+   * - invertY pour inverser la courbure (arc du bas)
+   */
+  const computeArc = (count: number, options?: { startDeg?: number; endDeg?: number; radius?: number; invertY?: boolean }) => {
+    const startDeg = options?.startDeg ?? -80;
+    const endDeg = options?.endDeg ?? 80;
+    const radius = options?.radius ?? 180;
+    const invertY = options?.invertY ?? false;
+    if (count <= 1) return [{ x: 0, y: 0, angle: 0 }];
+    const res: { x: number; y: number; angle: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const deg = startDeg + (endDeg - startDeg) * t;
+      const rad = degreesToRadians(deg);
+      const x = Math.cos(rad) * radius;
+      const yBase = Math.sin(rad) * radius;
+      const y = invertY ? -yBase : yBase;
+      res.push({ x, y, angle: deg });
+    }
+    return res;
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -485,15 +524,36 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
     );
     
     return (
-      <div className="flex flex-col gap-4 max-w-4xl mx-auto">
+      <div className="relative flex flex-col gap-4 max-w-4xl mx-auto">
+        {latestGlobalPlan?.treatment_type && (
+          <div className="absolute left-2 top-2 z-10">
+            <Badge variant="secondary" className="text-xs">
+              {latestGlobalPlan.treatment_type}
+            </Badge>
+          </div>
+        )}
         {/* En-tête Maxillaire */}
         <div className="text-center">
           <h3 className="text-sm font-semibold text-blue-800">MAXILLAIRE (HAUT)</h3>
         </div>
         
-        {/* Dents du haut - Maxillaire */}
-        <div className="flex justify-center gap-1">
-          {upperTeeth.map(renderTooth)}
+        {/* Dents du haut - Maxillaire (arc) */}
+        <div className="relative mx-auto" style={{ width: 480, height: 220 }}>
+          {computeArc(upperTeeth.length, { startDeg: -85, endDeg: 85, radius: 180, invertY: false }).map((p, idx) => {
+            const toothNumber = upperTeeth[idx];
+            return (
+              <div
+                key={toothNumber}
+                style={{
+                  position: 'absolute',
+                  left: 240 + p.x - 20, // centre (240) - moitié du bouton (~40px)
+                  top: 110 - p.y - 20,  // centre vertical (110) - y - moitié
+                }}
+              >
+                {renderTooth(toothNumber)}
+              </div>
+            );
+          })}
         </div>
         
         {/* Ligne de séparation */}
@@ -504,9 +564,23 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
           <h3 className="text-sm font-semibold text-blue-800">MANDIBULAIRE (BAS)</h3>
         </div>
         
-        {/* Dents du bas - Mandibule */}
-        <div className="flex justify-center gap-1">
-          {lowerTeeth.map(renderTooth)}
+        {/* Dents du bas - Mandibule (arc inversé) */}
+        <div className="relative mx-auto" style={{ width: 480, height: 220 }}>
+          {computeArc(lowerTeeth.length, { startDeg: -85, endDeg: 85, radius: 170, invertY: true }).map((p, idx) => {
+            const toothNumber = lowerTeeth[idx];
+            return (
+              <div
+                key={toothNumber}
+                style={{
+                  position: 'absolute',
+                  left: 240 + p.x - 20,
+                  top: 110 - p.y - 20,
+                }}
+              >
+                {renderTooth(toothNumber)}
+              </div>
+            );
+          })}
         </div>
       </div>
     );

@@ -7,7 +7,6 @@ import { Printer, Download, ArrowLeft } from 'lucide-react';
 import { MedicalCertificate } from '@/components/templates/MedicalCertificate';
 import { usePatient } from '@/hooks/usePatients';
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
 
 export default function CertificatePage() {
   const router = useRouter();

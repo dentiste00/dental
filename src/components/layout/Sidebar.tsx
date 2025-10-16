@@ -32,8 +32,7 @@ const navigation = [
     href: "/stationery", 
     icon: FileText,
     subItems: [
-      { name: "Modèles", href: "/stationery/templates" },
-      { name: "Documents", href: "/stationery/documents" },
+      { name: "Modèles", href: "/stationery/templates" }
     ]
   },
 ];

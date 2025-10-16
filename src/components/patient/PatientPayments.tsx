@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { paymentService, type Payment } from "@/services/paymentService";
-import { usePayments } from "@/hooks/usePayments";
+// Migration: utiliser l'API backend
+import { fetchJson } from "@/lib/api";
 import type { Patient } from "@/services/patientService";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+// import { supabase } from "@/integrations/supabase/client"; // remplacé par l'API backend
 import { toast } from "sonner";
 import {
   Form,
@@ -95,35 +95,54 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
   const [patient, setPatient] = useState<Patient | null>(null);
   const [showForm, setShowForm] = useState(false);
   
-  // Récupérer les informations du patient
+  // Récupérer les informations du patient (via API backend)
   useEffect(() => {
     const fetchPatient = async () => {
-      const { data, error } = await supabase
-        .from('patients')
-        .select('*')
-        .eq('id', patientId)
-        .single<SupabasePatient>();
-      
-      if (!error && data) {
-        // Utiliser directement l'objet data qui correspond à l'interface Patient
-        setPatient({
-          id: data.id,
-          first_name: data.first_name,
-          last_name: data.last_name,
-        } as Patient);
+      try {
+        const data = await fetchJson<SupabasePatient>(`/api/patients/${patientId}`);
+        setPatient({ id: data.id, first_name: data.first_name, last_name: data.last_name } as Patient);
+      } catch (e) {
+        // silencieux: on laisse l'UI afficher "Patient inconnu" si nécessaire
       }
     };
     
     fetchPatient();
   }, [patientId]);
   
-  // Utiliser le hook usePayments pour gérer les paiements
-  const { 
-    payments = [], 
-    isLoading, 
-    refetch,
-    addPayment 
-  } = usePayments(patientId);
+  // Données locales de paiements via API
+  type PaymentUI = {
+    id: string;
+    amount: number;
+    paidAmount?: number;
+    status: string;
+    type: 'consultation' | 'treatment' | 'other' | string;
+    notes?: string;
+    date: string;
+  };
+  const [payments, setPayments] = useState<PaymentUI[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const refetch = async () => {
+    try {
+      setIsLoading(true);
+      const data = await fetchJson<any[]>(`/api/payments?patientId=${patientId}`);
+      const mapped: PaymentUI[] = (data || []).map(p => ({
+        id: p.id,
+        amount: Number(p.total_amount ?? 0),
+        paidAmount: Number(p.paid_amount ?? 0),
+        status: p.status,
+        type: p.type,
+        notes: p.notes ?? '',
+        date: p.date,
+      }));
+      setPayments(mapped);
+    } catch (e) {
+      // log puis montrer vide
+      // console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+  useEffect(() => { refetch(); }, [patientId]);
 
   // Initialisation du formulaire
   const form = useForm<FormValues>({
@@ -176,22 +195,27 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
       const paidAmount = data.paidAmount ? Number(data.paidAmount) : 0;
       
       const paymentData = {
-        patientId,
-        amount,
-        paidAmount,
-        // remainingAmount est une colonne générée, on ne l'inclut pas
+        patient_id: patientId,
+        total_amount: amount,
+        paid_amount: paidAmount,
         date: data.date || format(new Date(), 'yyyy-MM-dd'),
         type: data.type as 'consultation' | 'treatment' | 'other',
         notes: data.notes || '',
-        method: 'cash' as const
+        method: 'cash',
+        status: ((): 'paid' | 'pending' | 'partially_paid' => {
+          if (paidAmount >= amount) return 'paid';
+          if (paidAmount > 0) return 'partially_paid';
+          return 'pending';
+        })()
       };
       
-      await addPayment.mutateAsync(paymentData);
+      await fetchJson(`/api/payments`, { method: 'POST', body: JSON.stringify(paymentData) });
       
       // Réinitialiser le formulaire et fermer le modal
       toast.success("Paiement enregistré avec succès");
       setShowForm(false);
       form.reset();
+      refetch();
     } catch (error) {
       console.error("Erreur lors de l'ajout du paiement:", error);
       toast.error("Une erreur est survenue lors de l'enregistrement du paiement");
@@ -214,7 +238,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
   };
 
   // Calculer le reste à payer pour chaque paiement
-  const calculateRemainingAmount = (payment: Payment) => {
+  const calculateRemainingAmount = (payment: PaymentUI) => {
     return payment.amount - (payment.paidAmount || 0);
   };
 
@@ -388,9 +412,8 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
               <Button 
                 type="submit" 
                 className="w-full md:w-auto"
-                disabled={addPayment.isPending}
               >
-                {addPayment.isPending ? "Enregistrement..." : "Enregistrer le paiement"}
+                Enregistrer le paiement
               </Button>
             </div>
           </form>

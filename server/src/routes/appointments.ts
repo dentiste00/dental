@@ -1,0 +1,66 @@
+import { Router } from 'express';
+import { prisma } from '../db';
+import { authOptional } from '../middleware/auth';
+import { z } from 'zod';
+
+export const router = Router();
+router.use(authOptional());
+
+// GET /api/appointments?patientId=... (list by patient)
+router.get('/', async (req, res) => {
+  try {
+    const patientId = req.query.patientId as string | undefined;
+    const date = req.query.date as string | undefined;
+    const statusesRaw = (req.query.statuses as string | undefined) || '';
+    const statuses = statusesRaw
+      ? statusesRaw.split(',').map(s => s.trim()).filter(Boolean)
+      : undefined;
+
+    const where: any = {};
+    if (patientId) where.patient_id = patientId;
+    if (date) where.date = date;
+    if (statuses && statuses.length) where.status = { in: statuses };
+    const list = await prisma.appointments.findMany({
+      where: Object.keys(where).length ? where : undefined,
+      orderBy: [{ date: 'desc' }, { time: 'desc' }],
+      take: 1000,
+    });
+    res.json(list);
+  } catch (err: any) {
+    console.error('[appointments] list failed:', err);
+    res.status(500).json({ error: 'Appointments query failed', details: err?.message });
+  }
+});
+
+const upsertSchema = z.object({
+  patient_id: z.string(),
+  date: z.string(),
+  time: z.string(),
+  type: z.string(),
+  status: z.string(),
+  notes: z.string().nullable().optional(),
+});
+
+// POST /api/appointments
+router.post('/', async (req, res) => {
+  const parsed = upsertSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const created = await prisma.appointments.create({ data: parsed.data });
+  res.status(201).json(created);
+});
+
+// PUT /api/appointments/:id
+router.put('/:id', async (req, res) => {
+  const { id } = req.params;
+  const parsed = upsertSchema.omit({ patient_id: true }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const updated = await prisma.appointments.update({ where: { id }, data: parsed.data });
+  res.json(updated);
+});
+
+// DELETE /api/appointments/:id
+router.delete('/:id', async (req, res) => {
+  const { id } = req.params;
+  await prisma.appointments.delete({ where: { id } });
+  res.status(204).end();
+});

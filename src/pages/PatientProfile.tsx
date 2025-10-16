@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { FdiTreatment } from "@/components/fdi/FdiTreatment";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -118,8 +118,6 @@ export function PatientProfile() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  console.log("PatientProfile - ID récupéré:", id);
-
   // États principaux
   const [loading, setLoading] = useState(true);
   const [patientData, setPatientData] = useState<PatientData | null>(null);
@@ -128,30 +126,191 @@ export function PatientProfile() {
   const [editingTreatment, setEditingTreatment] = useState<DentalTreatment | null>(null);
   const [selectedTeeth, setSelectedTeeth] = useState<number[]>([]);
   const [amountPaid, setAmountPaid] = useState<number>(0);
+  const [priceValue, setPriceValue] = useState<number>(0);
+  const [activeTreatment, setActiveTreatment] = useState<{ name: string; defaultPrice: number; multiTooth: boolean } | null>(null);
   const [isMultiSelect, setIsMultiSelect] = useState(false);
+  // Pour effacer le zéro automatiquement au focus et pendant la saisie
+  const [isPriceFocused, setIsPriceFocused] = useState(false);
+  const [isAmountFocused, setIsAmountFocused] = useState(false);
+  // Affichage du nom de traitement global sur le plan
+  const [globalTreatmentLabel, setGlobalTreatmentLabel] = useState<string | null>(null);
+  const [applyAllTeeth, setApplyAllTeeth] = useState(false);
+
+  // Agrégation des traitements pour l'historique (comme dans DentalChartWithTable)
+  const aggregatedTreatments = useMemo(() => {
+    const globalTypes = [
+      'Détartrage', 
+      'Blanchiment par gouttières', 
+      'Blanchiment',
+      'Bridge zircone',
+      'Bridge', 
+      'Bague', 
+      'Extraction', 
+      'Dévitalisation'
+    ];
+    
+    let rows = [...dentalTreatments];
+    let aggregatedRows: DentalTreatment[] = [];
+    
+    globalTypes.forEach(treatmentType => {
+      const matchingTreatments = rows.filter(r => {
+        if (treatmentType === 'Blanchiment par gouttières') {
+          return r.treatment_type === 'Blanchiment par gouttières';
+        } else if (treatmentType === 'Blanchiment') {
+          return r.treatment_type === 'Blanchiment';
+        } else if (treatmentType === 'Bridge zircone') {
+          return r.treatment_type === 'Bridge zircone';
+        } else if (treatmentType === 'Bridge') {
+          return r.treatment_type === 'Bridge';
+        } else {
+          return r.treatment_type === treatmentType || r.treatment_type.includes(treatmentType);
+        }
+      });
+      
+      if (matchingTreatments.length > 0) {
+        const priceSum = matchingTreatments.reduce((s, r) => s + (r.price || 0), 0);
+        const mostRecent = matchingTreatments[0];
+        
+        const globalRow: DentalTreatment = {
+          id: `global-${treatmentType}-${mostRecent.id}`,
+          patient_id: mostRecent.patient_id,
+          tooth_number: 0, // Sera affiché comme "N"
+          treatment_type: treatmentType,
+          treatment_date: mostRecent.treatment_date,
+          notes: `Traitement global (${matchingTreatments.length} dents)`,
+          price: priceSum,
+          amount_paid: matchingTreatments.reduce((s, r) => s + (r.amount_paid || 0), 0),
+          status: mostRecent.status,
+          created_at: mostRecent.created_at,
+          updated_at: mostRecent.updated_at,
+        };
+        
+        aggregatedRows.push(globalRow);
+        rows = rows.filter(r => {
+          if (treatmentType === 'Blanchiment par gouttières') {
+            return r.treatment_type !== 'Blanchiment par gouttières';
+          } else if (treatmentType === 'Blanchiment') {
+            return r.treatment_type !== 'Blanchiment';
+          } else if (treatmentType === 'Bridge zircone') {
+            return r.treatment_type !== 'Bridge zircone';
+          } else if (treatmentType === 'Bridge') {
+            return r.treatment_type !== 'Bridge';
+          } else {
+            return !r.treatment_type.includes(treatmentType);
+          }
+        });
+      }
+    });
+    
+    return [...aggregatedRows, ...rows];
+  }, [dentalTreatments]);
   
   // Traitements prédéfinis avec codes couleurs
   const predefinedTreatments = [
-    { name: 'Détartrage', color: 'bg-blue-100 text-blue-800 border-blue-200', multiTooth: true },
-    { name: 'Blanchiment par gouttières', color: 'bg-indigo-100 text-indigo-800 border-indigo-200', multiTooth: true },
-    { name: 'Blanchiment', color: 'bg-purple-100 text-purple-800 border-purple-200', multiTooth: true },
-    { name: 'Surfaçage', color: 'bg-green-100 text-green-800 border-green-200', multiTooth: true },
-    { name: 'Bridge Céramo-Métallique', color: 'bg-yellow-100 text-yellow-800 border-yellow-200', multiTooth: true },
-    { name: 'Bridge Zircone', color: 'bg-orange-100 text-orange-800 border-orange-200', multiTooth: true },
-    { name: 'Bague', color: 'bg-pink-100 text-pink-800 border-pink-200', multiTooth: true },
-    { name: 'Soin carie', color: 'bg-red-100 text-red-800 border-red-200', multiTooth: false },
-    { name: 'Dévitalisation', color: 'bg-gray-100 text-gray-800 border-gray-200', multiTooth: false },
-    { name: 'Extraction', color: 'bg-rose-100 text-rose-800 border-rose-200', multiTooth: false },
+    { name: 'Détartrage', color: 'bg-blue-100 text-blue-800 border-blue-200', multiTooth: true, defaultPrice: 200 },
+    { name: 'Blanchiment par gouttières', color: 'bg-indigo-100 text-indigo-800 border-indigo-200', multiTooth: true, defaultPrice: 1500 },
+    { name: 'Blanchiment', color: 'bg-purple-100 text-purple-800 border-purple-200', multiTooth: true, defaultPrice: 1200 },
+    { name: 'Surfaçage', color: 'bg-green-100 text-green-800 border-green-200', multiTooth: true, defaultPrice: 800 },
+    { name: 'Bridge Céramo-Métallique', color: 'bg-yellow-100 text-yellow-800 border-yellow-200', multiTooth: true, defaultPrice: 3000 },
+    { name: 'Bridge Zircone', color: 'bg-orange-100 text-orange-800 border-orange-200', multiTooth: true, defaultPrice: 4500 },
+    { name: 'Bague', color: 'bg-pink-100 text-pink-800 border-pink-200', multiTooth: true, defaultPrice: 400 },
+    { name: 'Soin carie', color: 'bg-red-100 text-red-800 border-red-200', multiTooth: true, defaultPrice: 300 },
+    { name: 'Dévitalisation', color: 'bg-gray-100 text-gray-800 border-gray-200', multiTooth: true, defaultPrice: 700 },
+    { name: 'Extraction', color: 'bg-rose-100 text-rose-800 border-rose-200', multiTooth: true, defaultPrice: 250 },
   ];
+
+  // Quand on ouvre le formulaire, préparer les valeurs par défaut
+  useEffect(() => {
+    if (showAddTreatment) {
+      setPriceValue(editingTreatment?.price || 0);
+      setAmountPaid(editingTreatment?.amount_paid || 0);
+      setActiveTreatment(null);
+    }
+  }, [showAddTreatment, editingTreatment]);
+
+  // Réinitialiser l'étiquette globale quand on ferme le formulaire
+  useEffect(() => {
+    if (!showAddTreatment) {
+      // Garder le libellé global même après fermeture du formulaire
+      setApplyAllTeeth(false);
+    }
+  }, [showAddTreatment]);
+
+  // Ajuster automatiquement le prix total si un traitement prédéfini est choisi et que le nombre de dents change
+  useEffect(() => {
+    if (activeTreatment) {
+      const perTooth = activeTreatment.defaultPrice || 0;
+      const count = Math.max(1, applyAllTeeth ? 32 : selectedTeeth.length);
+      setPriceValue(perTooth * count);
+    }
+  }, [selectedTeeth, activeTreatment, applyAllTeeth]);
+
+  // ---------- Durabilité: mise en file locale et flush ----------
+  const pendingKey = (pid: string | undefined) => `pending_treatments_${pid || 'unknown'}`;
+
+  const addPendingTreatments = (items: DentalTreatment[]) => {
+    try {
+      const key = pendingKey(id);
+      const current = JSON.parse(localStorage.getItem(key) || '[]');
+      const merged = [...current, ...items];
+      localStorage.setItem(key, JSON.stringify(merged));
+    } catch (e) {
+      console.warn('Impossible de stocker localement les traitements en attente:', e);
+    }
+  };
+
+  // Charger le libellé global depuis le backend (persistance)
+  const loadGlobalPlanLabel = async () => {
+    if (!id) return;
+    try {
+      const res = await fetchJson<{ label: string | null }>(`/api/global-plan?patientId=${id}`);
+      if (res && res.label) setGlobalTreatmentLabel(res.label);
+    } catch (e) {
+      console.warn('Impossible de charger le libellé global:', e);
+    }
+  };
+
+  useEffect(() => {
+    loadGlobalPlanLabel();
+  }, [id]);
+
+  const removePendingByIds = (ids: string[]) => {
+    try {
+      const key = pendingKey(id);
+      const current: DentalTreatment[] = JSON.parse(localStorage.getItem(key) || '[]');
+      const remaining = current.filter(it => !ids.includes(it.id));
+      localStorage.setItem(key, JSON.stringify(remaining));
+    } catch (e) {
+      console.warn('Impossible de nettoyer la file locale:', e);
+    }
+  };
+
+  const flushPendingTreatments = async () => {
+    if (!id) return;
+    try {
+      const key = pendingKey(id);
+      const pending: DentalTreatment[] = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!pending.length) return;
+
+      // Envoyer en série via l'API (upsert côté serveur si id fourni)
+      for (const t of pending) {
+        await fetchJson(`/api/treatments`, { method: 'POST', body: JSON.stringify(t) });
+      }
+      // Nettoyer la file
+      localStorage.removeItem(key);
+      await fetchDentalTreatments();
+    } catch (e) {
+      console.warn('Impossible de vider la file locale, elle sera rejouée plus tard:', e);
+    }
+  };
+
+  useEffect(() => {
+    flushPendingTreatments();
+  }, [id]);
 
   const handleDeleteTreatment = async (id: string) => {
     try {
-      const { error } = await supabase
-        .from('dental_treatments')
-        .delete()
-        .eq('id', id);
-      
-      if (error) throw error;
+      await fetchJson(`/api/treatments/${id}`, { method: 'DELETE' });
       
       setDentalTreatments(dentalTreatments.filter(t => t.id !== id));
       toast({
@@ -166,6 +325,29 @@ export function PatientProfile() {
         description: 'Impossible de supprimer le traitement',
       });
     }
+  };
+
+  // Validation FDI: adultes 11-18, 21-28, 31-38, 41-48; lait 51-55, 61-65, 71-75, 81-85
+  const isValidFDITooth = (n: number) => {
+    if (!Number.isFinite(n)) return false;
+    const q = Math.floor(n / 10);
+    const t = n % 10;
+    if ([1, 2, 3, 4].includes(q)) return t >= 1 && t <= 8; // adultes
+    if ([5, 6, 7, 8].includes(q)) return t >= 1 && t <= 5; // dents de lait
+    return false;
+  };
+
+  const addToothToSelection = (n: number) => {
+    if (!isValidFDITooth(n)) {
+      toast({
+        variant: 'destructive',
+        title: 'Numéro de dent invalide',
+        description: 'Veuillez entrer un numéro FDI valide (ex: 24, 36, 51, 65).',
+      });
+      return;
+    }
+    setIsMultiSelect(true);
+    setSelectedTeeth(prev => (prev.includes(n) ? prev : [...prev, n]));
   };
 
   const handleEditTreatment = (treatment: DentalTreatment) => {
@@ -183,23 +365,33 @@ export function PatientProfile() {
   };
 
   const handleToothSelect = (toothNumber: number) => {
+    // Calcule la prochaine sélection
+    let next: number[];
     if (isMultiSelect) {
-      setSelectedTeeth(prev => 
-        prev.includes(toothNumber)
-          ? prev.filter(num => num !== toothNumber)
-          : [...prev, toothNumber]
-      );
+      next = selectedTeeth.includes(toothNumber)
+        ? selectedTeeth.filter(num => num !== toothNumber)
+        : [...selectedTeeth, toothNumber];
     } else {
-      setSelectedTeeth(prev => 
-        prev.includes(toothNumber) ? [] : [toothNumber]
-      );
+      // En mode simple, on sélectionne directement la dent cliquée
+      next = [toothNumber];
+    }
+
+    setSelectedTeeth(next);
+    setEditingTreatment(null); // Nouveau traitement
+    // Règle d'ouverture: 
+    // - En sélection simple: ouvrir immédiatement
+    // - En sélection multiple: n'ouvrir qu'à partir de 3 dents sélectionnées
+    if (!isMultiSelect) {
+      setShowAddTreatment(true);
+    } else if (next.length >= 3) {
+      setShowAddTreatment(true);
     }
   };
 
   const handleSubmitTreatment = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!id || selectedTeeth.length === 0) {
+    if (!id || (selectedTeeth.length === 0 && !isMultiSelect && !applyAllTeeth)) {
       toast({
         variant: 'destructive',
         title: 'Erreur',
@@ -215,19 +407,72 @@ export function PatientProfile() {
       const treatmentType = formData.get('treatment_type') as string;
       const treatmentDate = formData.get('treatment_date') as string;
       const notes = formData.get('notes') as string;
+      const chosenStatus = (formData.get('status') as string) as 'pending' | 'completed' | 'paid';
+      // Si aucun choix et mode multi-dents actif, appliquer à toutes les dents adultes
+      const allAdultTeeth = [
+        11,12,13,14,15,16,17,18,
+        21,22,23,24,25,26,27,28,
+        31,32,33,34,35,36,37,38,
+        41,42,43,44,45,46,47,48,
+      ];
+      const targetTeeth = applyAllTeeth
+        ? allAdultTeeth
+        : ((selectedTeeth.length === 0 && isMultiSelect) ? allAdultTeeth : selectedTeeth);
+      const count = Math.max(1, targetTeeth.length);
+      const effectiveTotal = Math.max(0, price);
+      let finalStatus: 'pending' | 'completed' | 'paid' = chosenStatus || 'pending';
+      if (paid >= effectiveTotal) {
+        finalStatus = 'paid';
+      } else if (!chosenStatus) {
+        finalStatus = 'pending';
+      }
       
-      // Créer un traitement pour chaque dent sélectionnée
-      const treatmentsData: DentalTreatment[] = selectedTeeth.map(toothNumber => ({
+      // Si traitement global (toutes dents), créer UNE SEULE ligne globale (dent = 'N')
+      if (applyAllTeeth) {
+        setGlobalTreatmentLabel(treatmentType || globalTreatmentLabel);
+        try {
+          // 1) Persister le libellé global
+          await fetchJson(`/api/global-plan`, {
+            method: 'PUT',
+            body: JSON.stringify({ patient_id: id, label: treatmentType || globalTreatmentLabel || '' })
+          });
+          // 2) Créer une seule entrée de traitement global avec tooth_number = 0
+          const globalId = crypto.randomUUID();
+          const globalRow: DentalTreatment = {
+            id: globalId,
+            patient_id: id,
+            tooth_number: 0,
+            treatment_type: treatmentType,
+            treatment_date: treatmentDate,
+            notes,
+            price: effectiveTotal,
+            amount_paid: paid,
+            status: finalStatus,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          const created = await fetchJson<any>(`/api/treatments`, { method: 'POST', body: JSON.stringify(globalRow) });
+          const mapped = { ...created, price: created?.price != null ? Number(created.price) : undefined } as DentalTreatment;
+          setDentalTreatments([...dentalTreatments, mapped]);
+        } catch (e) {
+          console.warn('Persistance du libellé/ligne globale échouée. Affichage local uniquement.', e);
+        }
+        toast({ title: 'Traitement global défini', description: 'Le traitement pour toutes les dents a été enregistré.' });
+        setShowAddTreatment(false);
+        setEditingTreatment(null);
+        return;
+      }
+
+      // Créer un traitement pour chaque dent ciblée
+      const treatmentsData: DentalTreatment[] = targetTeeth.map(toothNumber => ({
         id: editingTreatment?.id || crypto.randomUUID(),
         patient_id: id,
         tooth_number: toothNumber,
         treatment_type: treatmentType,
         treatment_date: treatmentDate,
         notes: notes,
-        price: price / selectedTeeth.length, // Diviser le prix total par le nombre de dents
-        amount_paid: paid / selectedTeeth.length, // Diviser le montant payé par le nombre de dents
-        remaining_amount: calculateRemaining(price, paid) / selectedTeeth.length,
-        status: (paid >= price) ? 'paid' : (paid > 0 ? 'pending' : 'pending') as 'paid' | 'pending' | 'completed',
+        price: effectiveTotal / count, // Prix ajusté par dent
+        status: finalStatus,
         created_at: editingTreatment?.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }));
@@ -235,13 +480,17 @@ export function PatientProfile() {
       if (editingTreatment) {
         // Mise à jour d'un traitement existant (mode édition simple - une seule dent)
         const treatmentData = treatmentsData[0];
-        
-        const { error } = await supabase
-          .from('dental_treatments')
-          .update(treatmentData)
-          .eq('id', editingTreatment.id);
-          
-        if (error) throw error;
+        await fetchJson(`/api/treatments/${treatmentData.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            tooth_number: treatmentData.tooth_number,
+            treatment_type: treatmentData.treatment_type,
+            treatment_date: treatmentData.treatment_date,
+            notes: treatmentData.notes,
+            price: treatmentData.price,
+            status: treatmentData.status,
+          })
+        });
         
         setDentalTreatments(dentalTreatments.map(t => 
           t.id === editingTreatment.id ? { ...t, ...treatmentData } : t
@@ -252,21 +501,27 @@ export function PatientProfile() {
           description: 'Le traitement a été mis à jour avec succès',
         });
       } else {
-        // Création de plusieurs traitements (une entrée par dent)
-        const { data, error } = await supabase
-          .from('dental_treatments')
-          .insert(treatmentsData)
-          .select();
-          
-        if (error) throw error;
-        
-        setDentalTreatments([...dentalTreatments, ...(data || [])]);
+        // Création de plusieurs traitements (une entrée par dent) + mise en file locale puis flush API
+        const ids = treatmentsData.map(t => t.id);
+        addPendingTreatments(treatmentsData);
+        const created: any[] = [];
+        for (const t of treatmentsData) {
+          const row = await fetchJson<any>(`/api/treatments`, { method: 'POST', body: JSON.stringify(t) });
+          created.push(row);
+        }
+        removePendingByIds(ids);
+        const mapped = (created || []).map(r => ({
+          ...r,
+          price: r.price != null ? Number(r.price) : null,
+        }));
+        setDentalTreatments([...dentalTreatments, ...mapped]);
         
         toast({
           title: 'Traitements ajoutés',
           description: `Le traitement a été enregistré pour ${selectedTeeth.length} dent(s)`,
         });
       }
+      // Garder le libellé global persistant
       
       setShowAddTreatment(false);
       setEditingTreatment(null);
@@ -285,22 +540,15 @@ export function PatientProfile() {
     if (!id) return;
     
     try {
-      const { data, error } = await supabase
-        .from('dental_treatments')
-        .select('*')
-        .eq('patient_id', id)
-        .order('treatment_date', { ascending: false });
-      
-      if (error) throw error;
-      
-      setDentalTreatments(data || []);
+      const rows = await fetchJson<any[]>(`/api/treatments?patientId=${id}`);
+      const mapped: DentalTreatment[] = (rows || []).map((r: any) => ({
+        ...r,
+        price: r.price != null ? Number(r.price) : undefined,
+      }));
+      setDentalTreatments(mapped);
     } catch (error) {
       console.error('Erreur lors du chargement des traitements :', error);
-      toast({
-        variant: 'destructive',
-        title: 'Erreur',
-        description: 'Impossible de charger les traitements',
-      });
+      // Ne pas afficher de toast d'erreur au chargement pour éviter les faux positifs
     }
   };
   const [patientAppointments, setPatientAppointments] = useState<PatientAppointment[]>([]);
@@ -365,11 +613,37 @@ export function PatientProfile() {
     return Math.max(0, price - paid);
   };
 
+  // Helper API simple
+  const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || 'http://localhost:4000';
+  const S3_PUBLIC_BASE = (import.meta as any)?.env?.VITE_S3_PUBLIC_BASE || '';
+  const fetchJson = async <T,>(url: string, init?: RequestInit): Promise<T> => {
+    const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+    const res = await fetch(fullUrl, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });
+    if (!res.ok) {
+      let msg = await res.text().catch(() => '');
+      try { const j = JSON.parse(msg); msg = j.error || msg; } catch {}
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+    // Handle 204 No Content or empty body
+    if (res.status === 204) {
+      return undefined as unknown as T;
+    }
+    const ct = res.headers.get('content-type') || '';
+    const text = await res.text();
+    if (!text) {
+      return undefined as unknown as T;
+    }
+    if (ct.includes('application/json')) {
+      return JSON.parse(text) as T;
+    }
+    // Try to parse as JSON anyway, otherwise return as any
+    try { return JSON.parse(text) as T; } catch { return text as unknown as T; }
+  };
+
   // Fonction pour charger les traitements dentaires du patient
 
   // Effet pour charger les données du patient
   useEffect(() => {
-    console.log("useEffect - ID changé:", id);
     if (id) {
       setLoading(true);
       fetchPatientData();
@@ -383,19 +657,7 @@ export function PatientProfile() {
 
   const fetchPatientData = async () => {
     try {
-      console.log("fetchPatientData - Début de la requête pour l'ID:", id);
-      const { data, error } = await supabase
-        .from("patients")
-        .select(`
-          *,
-          insurance:insurance(provider, policy_number, coverage_percentage)
-        `)
-        .eq("id", id)
-        .single();
-
-      console.log("fetchPatientData - Réponse reçue:", { data, error });
-
-      if (error) throw error;
+      const data = await fetchJson<any>(`/api/patients/${id}`);
       
       // Créer un nouvel objet avec la structure PatientData
       // Utilisation d'une assertion de type pour indiquer que data peut contenir cin
@@ -419,14 +681,10 @@ export function PatientProfile() {
       };
       
       setPatientData(patientData);
-      console.log("fetchPatientData - Patient data défini:", patientData);
     } catch (error) {
       console.error("Erreur lors de la récupération du patient:", error);
-      toast({
-        variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de charger le profil du patient",
-      });
+      // Ne pas afficher de toast d'erreur au chargement initial pour éviter les faux positifs
+      // L'utilisateur verra simplement l'état de chargement qui se termine
     } finally {
       setLoading(false);
     }
@@ -440,25 +698,22 @@ export function PatientProfile() {
     return publicUrl.substring(idx + marker.length);
   };
 
+  const extractS3KeyFromPublicUrl = (url?: string | null): string | null => {
+    if (!url) return null;
+    if (!S3_PUBLIC_BASE) return null;
+    if (url.startsWith(S3_PUBLIC_BASE.endsWith('/') ? S3_PUBLIC_BASE : S3_PUBLIC_BASE + '/')) {
+      const base = S3_PUBLIC_BASE.endsWith('/') ? S3_PUBLIC_BASE : S3_PUBLIC_BASE + '/';
+      return url.substring(base.length);
+    }
+    return null;
+  };
+
   const handleDeleteDocument = async (doc: { id: string; document_name: string; date: string; document_type: string | null; document_url?: string }) => {
     try {
-      // Fetch the row to get document_url if not provided
-      let documentUrl = (doc as any).document_url as string | undefined;
-      if (!documentUrl) {
-        const { data, error } = await supabase.from('documents').select('document_url').eq('id', doc.id).single();
-        if (error) throw error;
-        documentUrl = data?.document_url;
-      }
-
-      if (documentUrl) {
-        const path = extractStoragePath(documentUrl);
-        if (path) {
-          await supabase.storage.from('patient-documents').remove([path]);
-        }
-      }
-
-      const { error: delError } = await supabase.from('documents').delete().eq('id', doc.id);
-      if (delError) throw delError;
+      // Compute possible S3 key from public URL if available
+      const key = extractS3KeyFromPublicUrl((doc as any).document_url as string | undefined);
+      const qs = key ? `?key=${encodeURIComponent(key)}` : '';
+      await fetchJson(`/api/documents/${doc.id}${qs}`, { method: 'DELETE' });
 
       toast({ title: 'Document supprimé', description: 'Le document a été retiré du dossier.' });
       fetchPatientDocuments();
@@ -474,18 +729,14 @@ export function PatientProfile() {
     const form = e.currentTarget as HTMLFormElement;
     const formData = new FormData(form);
     try {
-      const { error } = await supabase
-        .from("appointments")
-        .update({
-          date: formData.get("date") as string,
-          time: formData.get("time") as string,
-          type: formData.get("type") as string,
-          status: formData.get("status") as string,
-          notes: (formData.get("notes") as string) || null,
-        })
-        .eq("id", editingAppointment.id)
-        .eq("patient_id", id);
-      if (error) throw error;
+      const body = JSON.stringify({
+        date: formData.get("date"),
+        time: formData.get("time"),
+        type: formData.get("type"),
+        status: formData.get("status"),
+        notes: (formData.get("notes") as string) || null,
+      });
+      await fetchJson(`/api/appointments/${editingAppointment.id}`, { method: 'PUT', body });
       toast({ title: "Rendez-vous mis à jour", description: "Les informations ont été enregistrées." });
       setOpenEditApt(false);
       setEditingAppointment(null);
@@ -522,22 +773,16 @@ export function PatientProfile() {
     }
     
     try {
-      const { error } = await supabase
-        .from("payments")
-        .update({
-          total_amount: total,
-          paid_amount: paid,
-          type: "Traitement",
-          method: (formData.get("method") as string) || null,
-          status: finalStatus,
-          notes: "",
-          date: formData.get("date") as string,
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", editingPayment.id)
-        .eq("patient_id", id);
-        
-      if (error) throw error;
+      const body = JSON.stringify({
+        total_amount: total,
+        paid_amount: paid,
+        type: "Traitement",
+        method: (formData.get("method") as string) || null,
+        status: finalStatus,
+        notes: "",
+        date: formData.get("date"),
+      });
+      await fetchJson(`/api/payments/${editingPayment.id}`, { method: 'PUT', body });
       
       toast({ 
         title: "Paiement mis à jour", 
@@ -560,14 +805,8 @@ export function PatientProfile() {
 
   const fetchPatientAppointments = async () => {
     try {
-      const { data, error } = await supabase
-        .from("appointments")
-        .select("id, date, time, type, status, notes")
-        .eq("patient_id", id)
-        .order("date", { ascending: false })
-        .order("time", { ascending: false });
-      if (error) throw error;
-      setPatientAppointments((data || []) as PatientAppointment[]);
+      const data = await fetchJson<PatientAppointment[]>(`/api/appointments?patientId=${id}`);
+      setPatientAppointments(data || []);
     } catch (error) {
       console.error("Erreur fetchPatientAppointments:", error);
     }
@@ -575,13 +814,8 @@ export function PatientProfile() {
 
   const fetchPatientPayments = async () => {
     try {
-      const { data, error } = await supabase
-        .from("payments")
-        .select("id, date, total_amount, paid_amount, method, type, status")
-        .eq("patient_id", id)
-        .order("date", { ascending: false });
-      if (error) throw error;
-      setPatientPayments((data || []) as PatientPayment[]);
+      const data = await fetchJson<PatientPayment[]>(`/api/payments?patientId=${id}`);
+      setPatientPayments(data || []);
     } catch (error) {
       console.error("Erreur fetchPatientPayments:", error);
     }
@@ -589,13 +823,8 @@ export function PatientProfile() {
 
   const fetchPatientDocuments = async () => {
     try {
-      const { data, error } = await supabase
-        .from("documents")
-        .select("id, document_name, date, document_type")
-        .eq("patient_id", id)
-        .order("date", { ascending: false });
-      if (error) throw error;
-      setPatientDocuments((data || []) as PatientDocument[]);
+      const data = await fetchJson<PatientDocument[]>(`/api/documents?patientId=${id}`);
+      setPatientDocuments(data || []);
     } catch (error) {
       console.error("Erreur fetchPatientDocuments:", error);
     }
@@ -617,21 +846,25 @@ export function PatientProfile() {
     }
 
     try {
-      const path = `${id}/${Date.now()}_${file.name}`;
-      const { error: uploadError } = await supabase.storage.from('patient-documents').upload(path, file, { upsert: false });
-      if (uploadError) throw uploadError;
-
-      const { data: publicData } = supabase.storage.from('patient-documents').getPublicUrl(path);
-      const document_url = publicData.publicUrl;
-
-      const { error: insertError } = await supabase.from('documents').insert({
-        patient_id: id,
-        document_url,
-        document_name: name,
-        document_type: type,
-        date,
+      // 1) Presign URL from backend
+      const qs = new URLSearchParams({ patientId: id, filename: file.name, contentType: file.type || 'application/octet-stream' }).toString();
+      const presign = await fetchJson<{ url: string; key: string; publicUrl?: string }>(`/api/uploads/presign?${qs}`);
+      // 2) PUT to S3
+      const putRes = await fetch(presign.url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
+      if (!putRes.ok) throw new Error('Échec du téléversement S3');
+      // 3) Determine public URL
+      const document_url = presign.publicUrl || (S3_PUBLIC_BASE ? `${S3_PUBLIC_BASE.replace(/\/$/, '')}/${presign.key}` : undefined);
+      // 4) Create DB row
+      await fetchJson(`/api/documents`, { 
+        method: 'POST', 
+        body: JSON.stringify({
+          patient_id: id,
+          document_name: name,
+          document_type: type,
+          date,
+          document_url,
+        })
       });
-      if (insertError) throw insertError;
 
       toast({ title: 'Document ajouté', description: 'Le document a été enregistré avec succès.' });
       setOpenNewDoc(false);
@@ -663,45 +896,27 @@ export function PatientProfile() {
         emergency_phone: (formData.get("emergency_phone") as string) || null,
       };
 
-      // Mise à jour des informations du patient
-      const { error } = await supabase
-        .from("patients")
-        .update(updatePayload)
-        .eq("id", id);
-      if (error) throw error;
+      // Mise à jour des informations du patient via API
+      await fetchJson(`/api/patients/${id}`, { method: 'PUT', body: JSON.stringify(updatePayload) });
 
       // Gestion de l'assurance
       const insuranceProvider = formData.get("insurance_provider") as string;
       
       if (insuranceProvider) {
-        // Vérifier si une assurance existe déjà pour ce patient
-        const { data: existingInsurance } = await supabase
-          .from('insurance')
-          .select('id')
-          .eq('patient_id', id)
-          .maybeSingle();
-
-        const insuranceData = {
-          patient_id: id,
-          provider: insuranceProvider,
-          updated_at: new Date().toISOString()
-        };
+        // Vérifier si une assurance existe déjà pour ce patient via API
+        const existing = await fetchJson<any[]>(`/api/insurance?patientId=${id}`);
+        const existingInsurance = Array.isArray(existing) && existing.length > 0 ? existing[0] : null;
 
         if (existingInsurance?.id) {
-          // Mettre à jour l'assurance existante
-          const { error: insuranceError } = await supabase
-            .from('insurance')
-            .update(insuranceData)
-            .eq('id', existingInsurance.id);
-          
-          if (insuranceError) throw insuranceError;
+          await fetchJson(`/api/insurance/${existingInsurance.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ provider: insuranceProvider })
+          });
         } else {
-          // Créer une nouvelle entrée d'assurance avec une valeur par défaut pour policy_number
-          const { error: insuranceError } = await supabase
-            .from('insurance')
-            .insert([{ ...insuranceData, policy_number: '' }]);
-          
-          if (insuranceError) throw insuranceError;
+          await fetchJson(`/api/insurance`, {
+            method: 'POST',
+            body: JSON.stringify({ patient_id: id, provider: insuranceProvider, policy_number: '' })
+          });
         }
       }
 
@@ -718,32 +933,11 @@ export function PatientProfile() {
 
   const fetchMetrics = async () => {
     try {
-      // Appointments count
-      const { count: totalAppointments } = await supabase
-        .from("appointments")
-        .select("*", { count: "exact", head: true })
-        .eq("patient_id", id);
-
-      const { count: completedAppointments } = await supabase
-        .from("appointments")
-        .select("*", { count: "exact", head: true })
-        .eq("patient_id", id)
-        .in("status", ["completed"]);
-
-      // Sessions (dental treatments)
-      const { count: totalSessions } = await supabase
-        .from("dental_treatments")
-        .select("*", { count: "exact", head: true })
-        .eq("patient_id", id);
-
-      // Payments: compute totals client-side
-      // Récupérer les paiements avec le montant total dû
-      const { data: paymentsData, error: paymentsError } = await supabase
-        .from("payments")
-        .select("total_amount, paid_amount, status")
-        .eq("patient_id", id);
-
-      if (paymentsError) throw paymentsError;
+      const [appointments, treatments, paymentsData] = await Promise.all([
+        fetchJson<PatientAppointment[]>(`/api/appointments?patientId=${id}`),
+        fetchJson<any[]>(`/api/treatments?patientId=${id}`),
+        fetchJson<any[]>(`/api/payments?patientId=${id}`),
+      ]);
 
       let totalPaid = 0;
       let totalDue = 0;
@@ -766,9 +960,9 @@ export function PatientProfile() {
       const totalRemaining = Math.max(0, totalDue - totalPaid); // Ne pas afficher de montant négatif
 
       setMetrics({
-        totalAppointments: totalAppointments || 0,
-        completedAppointments: completedAppointments || 0,
-        totalSessions: totalSessions || 0,
+        totalAppointments: appointments?.length || 0,
+        completedAppointments: (appointments || []).filter(a => a.status === 'completed').length,
+        totalSessions: treatments?.length || 0,
         paidInvoices,
         totalInvoices,
         totalPaid,
@@ -804,15 +998,17 @@ export function PatientProfile() {
     const form = e.currentTarget as HTMLFormElement;
     const formData = new FormData(form);
     try {
-      const { error } = await supabase.from("appointments").insert({
-        patient_id: id as string,
-        date: formData.get("date") as string,
-        time: formData.get("time") as string,
-        type: formData.get("type") as string,
-        status: "scheduled",
-        notes: formData.get("notes") as string,
+      await fetchJson(`/api/appointments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          patient_id: id as string,
+          date: formData.get('date') as string,
+          time: formData.get('time') as string,
+          type: formData.get('type') as string,
+          status: 'scheduled',
+          notes: (formData.get('notes') as string) || null,
+        })
       });
-      if (error) throw error;
       toast({ title: "Rendez-vous créé", description: "Le nouveau rendez-vous a été ajouté avec succès." });
       setOpenNewApt(false);
       form.reset();
@@ -842,17 +1038,19 @@ export function PatientProfile() {
     const dbStatus = statusMapping[frenchStatus] || "pending";
     
     try {
-      const { error } = await supabase.from("payments").insert({
-        patient_id: id as string,
-        total_amount: total,
-        paid_amount: paid,
-        type: "Traitement", // Valeur par défaut
-        method: formData.get("method") as string,
-        status: dbStatus,
-        notes: "", // Champ notes vide comme défini dans le schéma
-        date: new Date().toISOString().split('T')[0],
+      await fetchJson(`/api/payments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          patient_id: id as string,
+          total_amount: total,
+          paid_amount: paid,
+          type: 'Traitement',
+          method: (formData.get('method') as string) || 'cash',
+          status: dbStatus,
+          notes: '',
+          date: new Date().toISOString().split('T')[0],
+        })
       });
-      if (error) throw error;
       toast({ title: "Paiement enregistré", description: "Le paiement a été ajouté avec succès" });
       setOpenNewPayment(false);
       form.reset();
@@ -1309,7 +1507,7 @@ export function PatientProfile() {
                         <div className="flex items-center gap-2">
                           <CreditCard className="h-4 w-4 text-muted-foreground" />
                           <span className="font-medium">
-                            {payment.total_amount.toFixed(2)} MAD ({payment.paid_amount.toFixed(2)} MAD payé)
+                            {Number(payment.total_amount ?? 0).toFixed(2)} MAD ({Number(payment.paid_amount ?? 0).toFixed(2)} MAD payé)
                           </span>
                           {payment.status === "paid" ? (
                             <Badge className="bg-green-500">Payé</Badge>
@@ -1324,7 +1522,7 @@ export function PatientProfile() {
                           )}
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          {new Date(payment.date).toLocaleDateString('fr-FR')} • {payment.method} • {(payment.total_amount - payment.paid_amount).toFixed(2)} MAD restant
+                          {new Date(payment.date).toLocaleDateString('fr-FR')} • {payment.method || "—"} • {(Number(payment.total_amount ?? 0) - Number(payment.paid_amount ?? 0)).toFixed(2)} MAD restant
                         </div>
                       </div>
                       <div 
@@ -1486,13 +1684,16 @@ export function PatientProfile() {
               </form>
 
               <div className="space-y-3">
-                {dentalTreatments.length === 0 ? (
+                {aggregatedTreatments.length === 0 ? (
                   <p className="text-muted-foreground">Aucun traitement enregistré pour ce patient.</p>
                 ) : (
-                  dentalTreatments.map((t) => (
+                  aggregatedTreatments.map((t) => (
                     <div key={t.id} className="flex items-center justify-between p-4 border rounded-lg">
                       <div>
-                        <p className="font-medium text-foreground">{t.treatment_type}{t.tooth_number ? ` • Dent ${t.tooth_number}` : ""}</p>
+                        <p className="font-medium text-foreground">
+                          {t.treatment_type}
+                          {t.tooth_number === 0 ? " • Traitement global" : t.tooth_number ? ` • Dent ${t.tooth_number}` : ""}
+                        </p>
                         <p className="text-sm text-muted-foreground">
                           {t.treatment_date ? new Date(t.treatment_date).toLocaleDateString('fr-FR') : "Date non renseignée"}
                           {t.notes ? ` • ${t.notes}` : ""}
@@ -1604,6 +1805,17 @@ export function PatientProfile() {
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-medium">Plan de traitement</h3>
               <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEditingTreatment(null);
+                    setShowAddTreatment(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4 mr-2" />
+                  Ajouter un traitement
+                </Button>
                 <Button 
                   type="button"
                   variant={isMultiSelect ? 'default' : 'outline'}
@@ -1654,7 +1866,16 @@ export function PatientProfile() {
                 status: t.status || 'pending',
                 treatment_date: t.treatment_date || new Date().toISOString()
               }))} 
-              onToothClick={handleToothSelect}
+              globalLabel={globalTreatmentLabel || undefined}
+              disableInteractions={applyAllTeeth}
+              onToothClick={(tooth) => {
+                // Synchroniser la sélection de dents avec le formulaire
+                if (!isMultiSelect) {
+                  setSelectedTeeth([tooth]);
+                } else {
+                  setSelectedTeeth([...selectedTeeth, tooth]);
+                }
+              }}
               selectedTeeth={selectedTeeth}
             />
           </div>
@@ -1669,18 +1890,18 @@ export function PatientProfile() {
                 <div className="flex space-x-4">
                   <div className="text-right">
                     <p className="text-sm text-muted-foreground">Total des traitements</p>
-                    <p className="text-xl font-semibold">{dentalTreatments.length}</p>
+                    <p className="text-xl font-semibold">{aggregatedTreatments.length}</p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm text-muted-foreground">Montant total</p>
                     <p className="text-xl font-semibold">
-                      {dentalTreatments.reduce((sum, t) => sum + (t.price || 0), 0).toFixed(2)} DH
+                      {aggregatedTreatments.reduce((sum, t) => sum + (t.price || 0), 0).toFixed(2)} DH
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm text-muted-foreground">Reste à payer</p>
                     <p className="text-xl font-semibold">
-                      {dentalTreatments
+                      {aggregatedTreatments
                         .filter(t => t.status !== 'paid')
                         .reduce((sum, t) => sum + (t.price || 0), 0)
                         .toFixed(2)} DH
@@ -1690,7 +1911,7 @@ export function PatientProfile() {
               </div>
             </CardHeader>
             <CardContent>
-              {dentalTreatments.length === 0 ? (
+              {aggregatedTreatments.length === 0 ? (
                 <div className="text-center py-8">
                   <p className="text-muted-foreground mb-4">Aucun traitement enregistré pour ce patient.</p>
                   <Button onClick={() => setShowAddTreatment(true)}>
@@ -1712,14 +1933,14 @@ export function PatientProfile() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {dentalTreatments.map((treatment) => (
+                      {aggregatedTreatments.map((treatment) => (
                         <TableRow key={treatment.id}>
                           <TableCell>
                             {treatment.treatment_date 
                               ? new Date(treatment.treatment_date).toLocaleDateString() 
                               : 'Non spécifiée'}
                           </TableCell>
-                          <TableCell>{treatment.tooth_number}</TableCell>
+                          <TableCell>{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
                           <TableCell>{treatment.treatment_type}</TableCell>
                           <TableCell>{treatment.price ? `${treatment.price.toFixed(2)} DH` : '-'}</TableCell>
                           <TableCell>
@@ -1785,7 +2006,7 @@ export function PatientProfile() {
 
         {/* Formulaire d'ajout/édition de traitement */}
         <Dialog open={showAddTreatment} onOpenChange={setShowAddTreatment}>
-          <DialogContent className="sm:max-w-[500px]">
+          <DialogContent className="sm:max-w-[800px] md:max-w-[900px]">
             <DialogHeader>
               <DialogTitle>
                 {editingTreatment ? 'Modifier le traitement' : 'Ajouter un traitement'}
@@ -1797,14 +2018,16 @@ export function PatientProfile() {
               </DialogDescription>
             </DialogHeader>
             
-            <form onSubmit={handleSubmitTreatment} className="space-y-4">
+            <form onSubmit={handleSubmitTreatment} className="space-y-4" id="treatment-form">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-4">
                   {/* Affichage des dents sélectionnées */}
                   <div className="space-y-2">
                     <Label>Dent{selectedTeeth.length !== 1 ? 's' : ''} sélectionnée{selectedTeeth.length !== 1 ? 's' : ''}</Label>
                     <div className="min-h-12 p-3 border rounded-md bg-gray-50">
-                      {selectedTeeth.length > 0 ? (
+                      {applyAllTeeth ? (
+                        <div className="text-sm text-blue-700">Toutes les dents adultes (32) seront concernées.</div>
+                      ) : selectedTeeth.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {[...selectedTeeth].sort((a, b) => a - b).map(tooth => (
                             <span 
@@ -1818,35 +2041,82 @@ export function PatientProfile() {
                       ) : (
                         <p className="text-sm text-gray-500">Aucune dent sélectionnée</p>
                       )}
+                      {/* Ajouter manuellement une dent pour la sélection multiple */}
+                      <div className="mt-3 flex items-center gap-2">
+                        <Input
+                          id="tooth_add_1"
+                          type="number"
+                          placeholder="Numéro FDI (ex: 24)"
+                          className="w-40"
+                          onKeyDown={(e) => {
+                            if ((e as React.KeyboardEvent<HTMLInputElement>).key === 'Enter') {
+                              e.preventDefault();
+                              const el = e.target as HTMLInputElement;
+                              addToothToSelection(parseInt(el.value, 10));
+                              el.value = '';
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          onClick={() => {
+                            const el = document.getElementById('tooth_add_1') as HTMLInputElement | null;
+                            if (el) {
+                              addToothToSelection(parseInt(el.value, 10));
+                              el.value = '';
+                            }
+                          }}
+                        >
+                          Ajouter une dent
+                        </Button>
+                      </div>
+                      {/* Bascule traitement global */}
+                      {/* Déplacée à côté du libellé 'Traitements pour toutes les dents' */}
                     </div>
                   </div>
 
                   {/* Traitements prédéfinis */}
                   <div className="space-y-2">
-                    <Label>Traitements courants</Label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {predefinedTreatments.map((treatment) => (
-                        <Button
-                          key={treatment.name}
-                          type="button"
-                          variant="outline"
-                          className={`text-xs h-8 ${treatment.color} hover:${treatment.color} border`}
-                          onClick={() => {
-                            // Mettre à jour le type de traitement
-                            const form = document.getElementById('treatment-form') as HTMLFormElement;
-                            if (form) {
-                              const input = form.querySelector('input[name="treatment_type"]') as HTMLInputElement;
-                              if (input) {
-                                input.value = treatment.name;
-                                // Si c'est un traitement multi-dents, activer le mode multi-sélection
-                                if (treatment.multiTooth) {
-                                  setIsMultiSelect(true);
-                                }
-                              }
+                    <div className="flex items-center justify-between">
+                      <Label>Traitements pour toutes les dents</Label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-muted-foreground">Appliquer à toutes les dents</span>
+                        <Switch
+                          checked={applyAllTeeth}
+                          onCheckedChange={(checked) => {
+                            setApplyAllTeeth(!!checked);
+                            if (checked) {
+                              setIsMultiSelect(true);
+                              setSelectedTeeth([]);
+                              const typeInput = document.getElementById('treatment_type') as HTMLInputElement | null;
+                              if (typeInput?.value) setGlobalTreatmentLabel(typeInput.value);
                             }
                           }}
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {predefinedTreatments.map((t) => (
+                        <Button
+                          key={t.name}
+                          type="button"
+                          variant="outline"
+                          className={`text-left justify-start h-auto py-2 px-3 text-sm border ${t.color} hover:opacity-90`}
+                          onClick={(e) => {
+                            const form = (e.currentTarget.closest('form')) as HTMLFormElement | null;
+                            if (form) {
+                              const input = form.querySelector('input[name="treatment_type"]') as HTMLInputElement | null;
+                              if (input) input.value = t.name;
+                            }
+                            if (t.multiTooth) setIsMultiSelect(true);
+                            setActiveTreatment({ name: t.name, defaultPrice: t.defaultPrice, multiTooth: t.multiTooth });
+                            const count = Math.max(1, applyAllTeeth ? 32 : selectedTeeth.length);
+                            setPriceValue((t.defaultPrice || 0) * count);
+                            if (t.multiTooth) setGlobalTreatmentLabel(t.name);
+                            if (t.multiTooth) setApplyAllTeeth(true);
+                          }}
                         >
-                          {treatment.name}
+                          {t.name}
                         </Button>
                       ))}
                     </div>
@@ -1862,33 +2132,93 @@ export function PatientProfile() {
                       required 
                       defaultValue={editingTreatment?.treatment_type || ''}
                       placeholder="Ex: Détartrage, Obturation..."
+                      onChange={(e) => {
+                        if (isMultiSelect) setGlobalTreatmentLabel(e.currentTarget.value || null);
+                      }}
                     />
+                    {(applyAllTeeth || selectedTeeth.length > 1) && (
+                      <p className="text-xs text-muted-foreground">
+                        {applyAllTeeth ? '32 dents sélectionnées' : `${selectedTeeth.length} dents sélectionnées`}
+                      </p>
+                    )}
                   </div>
                   
                   <div className="space-y-2">
-                    <Label htmlFor="price">Prix (DH)</Label>
-                    <Input 
-                      id="price" 
-                      name="price" 
-                      type="number" 
-                      step="0.01" 
-                      min="0" 
-                      defaultValue={editingTreatment?.price || ''}
-                      placeholder="0.00"
-                    />
+                    <Label htmlFor="price">Prix total (DH)</Label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="price"
+                        name="price"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={isPriceFocused && priceValue === 0 ? '' : String(priceValue || 0)}
+                        onChange={(e) => {
+                          const val = e.currentTarget.value;
+                          setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
+                        }}
+                        onFocus={() => setIsPriceFocused(true)}
+                        onBlur={(e) => {
+                          setIsPriceFocused(false);
+                          const val = e.currentTarget.value;
+                          setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
+                        }}
+                        placeholder="0"
+                        className={`${priceValue === 0 && !isPriceFocused ? 'text-gray-400' : ''}`}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          if (activeTreatment) {
+                            const count = Math.max(1, applyAllTeeth ? 32 : selectedTeeth.length);
+                            setPriceValue((activeTreatment.defaultPrice || 0) * count);
+                          } else if (editingTreatment?.price) {
+                            setPriceValue(editingTreatment.price);
+                          }
+                        }}
+                      >
+                        Par défaut
+                      </Button>
+                    </div>
+                    {(applyAllTeeth || selectedTeeth.length > 1) && (
+                      <p className="text-xs text-muted-foreground">≈ {(priceValue / (applyAllTeeth ? 32 : selectedTeeth.length)).toFixed(2)} DH / dent</p>
+                    )}
                   </div>
                   
                   <div className="space-y-2">
-                    <Label htmlFor="amount_paid">Montant reçu (DH)</Label>
-                    <Input 
-                      id="amount_paid" 
-                      name="amount_paid" 
-                      type="number" 
-                      step="0.01" 
-                      min="0" 
-                      defaultValue={editingTreatment?.amount_paid || ''}
-                      placeholder="0.00"
-                    />
+                    <Label htmlFor="amount_paid">Montant payé (DH)</Label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="amount_paid"
+                        name="amount_paid"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={isAmountFocused && amountPaid === 0 ? '' : String(amountPaid || 0)}
+                        onChange={(e) => {
+                          const val = e.currentTarget.value;
+                          setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
+                        }}
+                        onFocus={() => setIsAmountFocused(true)}
+                        onBlur={(e) => {
+                          setIsAmountFocused(false);
+                          const val = e.currentTarget.value;
+                          setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
+                        }}
+                        placeholder="0"
+                        className={`${amountPaid === 0 && !isAmountFocused ? 'text-gray-400' : ''}`}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          setAmountPaid(priceValue);
+                        }}
+                      >
+                        Payer tout
+                      </Button>
+                    </div>
                   </div>
                   
                   <div className="space-y-2">
@@ -1936,133 +2266,18 @@ export function PatientProfile() {
 
         {/* Onglet Plan FDI */}
         <TabsContent value="fdi" className="space-y-6">
-          <Card>
-                <CardHeader>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <CardTitle>Historique des traitements</CardTitle>
-                      <CardDescription>Liste complète des traitements effectués</CardDescription>
-                    </div>
-                    <div className="flex space-x-4">
-                      <div className="text-right">
-                        <p className="text-sm text-muted-foreground">Total des traitements</p>
-                        <p className="text-xl font-semibold">{dentalTreatments.length}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm text-muted-foreground">Montant total</p>
-                        <p className="text-xl font-semibold">
-                          {dentalTreatments.reduce((sum, t) => sum + (t.price || 0), 0).toFixed(2)} DH
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm text-muted-foreground">Reste à payer</p>
-                        <p className="text-xl font-semibold">
-                          {dentalTreatments
-                            .filter(t => t.status !== 'paid')
-                            .reduce((sum, t) => sum + (t.price || 0), 0)
-                            .toFixed(2)} DH
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {dentalTreatments.length === 0 ? (
-                    <div className="text-center py-8">
-                      <p className="text-muted-foreground mb-4">Aucun traitement enregistré pour ce patient.</p>
-                      <Button onClick={() => setShowAddTreatment(true)}>
-                        <Plus className="h-4 w-4 mr-2" />
-                        Ajouter un traitement
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="border rounded-md">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Date</TableHead>
-                            <TableHead>Dent</TableHead>
-                            <TableHead>Traitement</TableHead>
-                            <TableHead>Prix</TableHead>
-                            <TableHead>Statut</TableHead>
-                            <TableHead className="text-right">Actions</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {dentalTreatments.map((treatment) => (
-                            <TableRow key={treatment.id}>
-                              <TableCell>
-                                {treatment.treatment_date 
-                                  ? new Date(treatment.treatment_date).toLocaleDateString() 
-                                  : 'Non spécifiée'}
-                              </TableCell>
-                              <TableCell>{treatment.tooth_number}</TableCell>
-                              <TableCell>{treatment.treatment_type}</TableCell>
-                              <TableCell>{treatment.price ? `${treatment.price.toFixed(2)} DH` : '-'}</TableCell>
-                              <TableCell>
-                                <Badge 
-                                  variant={
-                                    treatment.status === 'completed' ? 'default' : 
-                                    treatment.status === 'paid' ? 'secondary' : 'outline'
-                                  }
-                                >
-                                  {treatment.status === 'completed' ? 'Terminé' : 
-                                   treatment.status === 'paid' ? 'Payé' : 'En attente'}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <div className="flex justify-end space-x-2">
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8"
-                                    onClick={() => handleEditTreatment(treatment)}
-                                  >
-                                    <Edit className="h-4 w-4" />
-                                  </Button>
-                                  <AlertDialog>
-                                    <AlertDialogTrigger asChild>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-8 w-8 text-red-500 hover:text-red-600"
-                                      >
-                                        <Trash2 className="h-4 w-4" />
-                                      </Button>
-                                    </AlertDialogTrigger>
-                                    <AlertDialogContent>
-                                      <AlertDialogHeader>
-                                        <AlertDialogTitle>Confirmer la suppression</AlertDialogTitle>
-                                        <AlertDialogDescription>
-                                          Êtes-vous sûr de vouloir supprimer ce traitement ? Cette action est irréversible.
-                                        </AlertDialogDescription>
-                                      </AlertDialogHeader>
-                                      <AlertDialogFooter>
-                                        <AlertDialogCancel>Annuler</AlertDialogCancel>
-                                        <AlertDialogAction 
-                                          className="bg-red-500 hover:bg-red-600"
-                                          onClick={() => handleDeleteTreatment(treatment.id)}
-                                        >
-                                          Supprimer
-                                        </AlertDialogAction>
-                                      </AlertDialogFooter>
-                                    </AlertDialogContent>
-                                  </AlertDialog>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
+          <FdiTreatment 
+            patientId={id!}
+            onDiagnosisUpdate={() => {
+              fetchDentalTreatments();
+              fetchMetrics();
+            }}
+          />
+        </TabsContent>
 
             {/* Formulaire d'ajout/édition de traitement */}
             <Dialog open={showAddTreatment} onOpenChange={setShowAddTreatment}>
-              <DialogContent className="sm:max-w-[500px]">
+              <DialogContent className="sm:max-w-[800px] md:max-w-[900px]">
                 <DialogHeader>
                   <DialogTitle>
                     {editingTreatment ? 'Modifier le traitement' : 'Ajouter un traitement'}
@@ -2113,12 +2328,41 @@ export function PatientProfile() {
                             value={selectedTeeth.length > 0 ? selectedTeeth[0] : ''} 
                             required 
                           />
+                          {/* Ajouter manuellement une dent pour la sélection multiple (dialogue 2) */}
+                          <div className="mt-3 flex items-center gap-2">
+                            <Input
+                              id="tooth_add_2"
+                              type="number"
+                              placeholder="Numéro FDI (ex: 24)"
+                              className="w-40"
+                              onKeyDown={(e) => {
+                                if ((e as React.KeyboardEvent<HTMLInputElement>).key === 'Enter') {
+                                  e.preventDefault();
+                                  const el = e.target as HTMLInputElement;
+                                  addToothToSelection(parseInt(el.value, 10));
+                                  el.value = '';
+                                }
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              onClick={() => {
+                                const el = document.getElementById('tooth_add_2') as HTMLInputElement | null;
+                                if (el) {
+                                  addToothToSelection(parseInt(el.value, 10));
+                                  el.value = '';
+                                }
+                              }}
+                            >
+                              Ajouter une dent
+                            </Button>
+                          </div>
                         </div>
                       </div>
 
                       {/* Traitements prédéfinis */}
                       <div className="space-y-2">
-                        <Label>Traitements courants</Label>
+                        <Label>Traitements pour toutes les dents</Label>
                         <div className="grid grid-cols-2 gap-2">
                           {predefinedTreatments.map((treatment) => (
                             <Button
@@ -2126,31 +2370,19 @@ export function PatientProfile() {
                               type="button"
                               variant="outline"
                               className={`text-left justify-start h-auto py-2 px-3 text-sm border ${treatment.color} hover:opacity-90`}
-                              onClick={() => {
-                                // Si c'est un traitement multi-dents, activer la sélection multiple
-                                if (treatment.multiTooth) {
-                                  setIsMultiSelect(true);
-                                  // Si aucune dent n'est sélectionnée, on ne fait que changer le type de traitement
-                                  if (selectedTeeth.length === 0) {
-                                    const form = document.getElementById('treatment-form') as HTMLFormElement;
-                                    if (form) {
-                                      (form.elements.namedItem('treatment_type') as HTMLInputElement).value = treatment.name;
-                                    }
-                                  }
-                                } else if (selectedTeeth.length === 0) {
-                                  // Si c'est un traitement mono-dent et qu'aucune dent n'est sélectionnée
-                                  toast({
-                                    variant: 'default',
-                                    title: 'Sélectionnez une dent',
-                                    description: 'Veuillez sélectionner une dent pour ce traitement',
-                                  });
-                                } else {
-                                  // Si des dents sont sélectionnées, on applique le traitement
-                                  const form = document.getElementById('treatment-form') as HTMLFormElement;
-                                  if (form) {
-                                    (form.elements.namedItem('treatment_type') as HTMLInputElement).value = treatment.name;
-                                  }
+                              onClick={(e) => {
+                                // Remplir le type
+                                const form = (e.currentTarget.closest('form')) as HTMLFormElement | null;
+                                if (form) {
+                                  const input = form.querySelector('input[name="treatment_type"]') as HTMLInputElement | null;
+                                  if (input) input.value = treatment.name;
                                 }
+                                if (treatment.multiTooth) setIsMultiSelect(true);
+                                setActiveTreatment({ name: treatment.name, defaultPrice: treatment.defaultPrice as number, multiTooth: treatment.multiTooth });
+                                const count = Math.max(1, selectedTeeth.length);
+                                setPriceValue(((treatment.defaultPrice as number) || 0) * count);
+                                if (treatment.multiTooth) setGlobalTreatmentLabel(treatment.name);
+                                if (treatment.multiTooth) setApplyAllTeeth(true);
                               }}
                             >
                               {treatment.name}
@@ -2164,9 +2396,18 @@ export function PatientProfile() {
                       <Input 
                         id="treatment_type" 
                         name="treatment_type" 
+                        list="treatments_list"
                         defaultValue={editingTreatment?.treatment_type || ''}
                         required 
                       />
+                      {selectedTeeth.length > 1 && (
+                        <p className="text-xs text-muted-foreground">{selectedTeeth.length} dents sélectionnées</p>
+                      )}
+                      <datalist id="treatments_list">
+                        {predefinedTreatments.map((t) => (
+                          <option key={t.name} value={t.name} />
+                        ))}
+                      </datalist>
                     </div>
                   </div>
                   
@@ -2183,62 +2424,100 @@ export function PatientProfile() {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="price">Prix total (DH)</Label>
-                      <Input 
-                        id="price" 
-                        name="price" 
-                        type="number" 
-                        step="0.01" 
-                        min="0"
-                        defaultValue={editingTreatment?.price || ''}
-                        onChange={(e) => {
-                          const price = parseFloat(e.target.value) || 0;
-                          const paid = amountPaid;
-                          const remaining = calculateRemaining(price, paid);
-                          // Mettre à jour l'état si nécessaire
-                        }}
-                      />
+                      <div className="flex items-center gap-2">
+                        <Input 
+                          id="price" 
+                          name="price" 
+                          type="number" 
+                          step="0.01" 
+                          min="0"
+                          value={isPriceFocused && priceValue === 0 ? ('' as unknown as number) : (priceValue as number)}
+                          onChange={(e) => {
+                            const val = e.currentTarget.value;
+                            setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
+                          }}
+                          onFocus={() => setIsPriceFocused(true)}
+                          onBlur={(e) => {
+                            setIsPriceFocused(false);
+                            const val = e.currentTarget.value;
+                            setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
+                          }}
+                          placeholder="0"
+                          className={`${priceValue === 0 && !isPriceFocused ? 'text-gray-400' : ''}`}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            if (activeTreatment) {
+                              const count = Math.max(1, selectedTeeth.length);
+                              setPriceValue((activeTreatment.defaultPrice || 0) * count);
+                            } else if (editingTreatment?.price) {
+                              setPriceValue(editingTreatment.price);
+                            }
+                          }}
+                        >
+                          Par défaut
+                        </Button>
+                      </div>
+                      {selectedTeeth.length > 1 && (
+                        <p className="text-xs text-muted-foreground">≈ {(priceValue / selectedTeeth.length).toFixed(2)} DH / dent</p>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="amount_paid">Montant payé (DH)</Label>
-                      <Input 
-                        id="amount_paid" 
-                        name="amount_paid" 
-                        type="number" 
-                        step="0.01" 
-                        min="0"
-                        value={amountPaid}
-                        onChange={(e) => {
-                          const paid = parseFloat(e.target.value) || 0;
-                          setAmountPaid(paid);
-                        }}
-                      />
+                      <div className="flex items-center gap-2">
+                        <Input 
+                          id="amount_paid" 
+                          name="amount_paid" 
+                          type="number" 
+                          step="0.01" 
+                          min="0"
+                          value={isAmountFocused && amountPaid === 0 ? ('' as unknown as number) : (amountPaid as number)}
+                          onChange={(e) => {
+                            const val = e.currentTarget.value;
+                            setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
+                          }}
+                          onFocus={() => setIsAmountFocused(true)}
+                          onBlur={(e) => {
+                            setIsAmountFocused(false);
+                            const val = e.currentTarget.value;
+                            setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
+                          }}
+                          placeholder="0"
+                          className={`${amountPaid === 0 && !isAmountFocused ? 'text-gray-400' : ''}`}
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            setAmountPaid(priceValue);
+                          }}
+                        >
+                          Payer tout
+                        </Button>
+                      </div>
                     </div>
                     <div className="space-y-2">
                       <Label>Reste à payer (DH)</Label>
                       <div className="p-2 border rounded-md bg-gray-50">
-                        {formatCurrency(calculateRemaining(
-                          parseFloat((document.getElementById('price') as HTMLInputElement)?.value || '0') || 0,
-                          amountPaid
-                        ))}
+                        {formatCurrency(Math.max(0, priceValue - amountPaid))}
                       </div>
                     </div>
                   </div>
                   
                   <div className="space-y-2">
                     <Label htmlFor="status">Statut</Label>
-                    <Select 
+                    <select 
+                      id="status"
                       name="status" 
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                       defaultValue={editingTreatment?.status || 'pending'}
                     >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Sélectionner un statut" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="pending">En attente</SelectItem>
-                        <SelectItem value="completed">Terminé</SelectItem>
-                        <SelectItem value="paid">Payé</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      <option value="pending">En attente</option>
+                      <option value="completed">Terminé</option>
+                      <option value="paid">Payé</option>
+                    </select>
                   </div>
                   
                   <div className="space-y-2">
@@ -2271,23 +2550,6 @@ export function PatientProfile() {
             </Dialog>
 
             {/* Onglet Plan FDI */}
-            <TabsContent value="fdi" className="space-y-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Plan de traitement FDI</CardTitle>
-                  <CardDescription>Planification des soins dentaires</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <FdiTreatment 
-                    patientId={id!}
-                    onDiagnosisUpdate={() => {
-                      fetchDentalTreatments();
-                      fetchMetrics();
-                    }}
-                  />
-                </CardContent>
-              </Card>
-            </TabsContent>
 
             {/* Onglet Rendez-vous */}
             <TabsContent value="appointments" className="space-y-4">
@@ -2534,12 +2796,7 @@ export function PatientProfile() {
                   onClick={async () => {
                     if (!deletingPaymentId) return;
                     try {
-                      const { error } = await supabase
-                        .from('payments')
-                        .delete()
-                        .eq('id', deletingPaymentId);
-
-                      if (error) throw error;
+                      await fetchJson(`/api/payments/${deletingPaymentId}`, { method: 'DELETE' });
 
                       // Mettre à jour la liste des paiements
                       fetchPatientPayments();

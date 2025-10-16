@@ -61,6 +61,7 @@ interface ToothChartProps {
   diagnoses?: ToothDiagnosis[];
   absentTeeth?: string[];
   hideBadges?: boolean;
+  layout?: 'line' | 'arc';
 }
 
 export const ToothChart = ({ 
@@ -71,7 +72,8 @@ export const ToothChart = ({
   isTop = true,
   diagnoses = [],
   absentTeeth = [],
-  hideBadges = false
+  hideBadges = false,
+  layout = 'line'
 }: ToothChartProps) => {
   const getToothDiagnosis = (toothNumber: string) => {
     return diagnoses.find(d => d.toothNumber === toothNumber);
@@ -87,7 +89,28 @@ export const ToothChart = ({
     }
   };
 
-    return (
+  // --- Helpers for arc layout ---
+  const degreesToRadians = (deg: number) => (deg * Math.PI) / 180;
+  const computeArc = (count: number, options?: { startDeg?: number; endDeg?: number; radius?: number; invertY?: boolean }) => {
+    const startDeg = options?.startDeg ?? -85;
+    const endDeg = options?.endDeg ?? 85;
+    const radius = options?.radius ?? 140;
+    const invertY = options?.invertY ?? false;
+    if (count <= 1) return [{ x: 0, y: 0 }];
+    const res: { x: number; y: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const deg = startDeg + (endDeg - startDeg) * t;
+      const rad = degreesToRadians(deg);
+      const x = Math.cos(rad) * radius;
+      const yBase = Math.sin(rad) * radius;
+      const y = invertY ? -yBase : yBase;
+      res.push({ x, y });
+    }
+    return res;
+  };
+
+  return (
     <div className="space-y-3">
       {!hideBadges && quadrantLabel && (
         <div className="text-center mb-2">
@@ -96,7 +119,66 @@ export const ToothChart = ({
           </Badge>
         </div>
       )}
-      <div className="flex gap-2 flex-wrap">
+      {layout === 'arc' ? (
+        <div className="relative mx-auto" style={{ width: 360, height: 180 }}>
+          {computeArc(teeth.length, { invertY: !isTop }).map((p, idx) => {
+            const tooth = teeth[idx];
+            const diagnosis = getToothDiagnosis(tooth);
+            const isAbsent = absentTeeth.includes(tooth);
+            return (
+              <div
+                key={tooth}
+                style={{ position: 'absolute', left: 180 + p.x - 20, top: 90 - p.y - 20 }}
+                className="flex flex-col items-center gap-1"
+              >
+                <div className="flex flex-col items-center">
+                  <div className="relative">
+                    <button
+                      onClick={(e: React.MouseEvent) => {
+                        if (diagnosis) { e.stopPropagation(); return; }
+                        handleToothClick(tooth, e);
+                      }}
+                      onContextMenu={(e: React.MouseEvent) => { e.preventDefault(); onToothSelect(tooth, true); }}
+                      className={cn(
+                        'relative w-10 h-10 rounded-full border-2 flex items-center justify-center transition-all',
+                        'focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500',
+                        selectedTeeth.includes(tooth) 
+                          ? 'bg-blue-100 border-blue-500' 
+                          : 'bg-white border-gray-300 hover:bg-gray-50',
+                        isAbsent && 'opacity-70',
+                        diagnosis && 'ring-2 ring-offset-1',
+                        diagnosis?.diagnosis === 'Sain' ? 'ring-green-200' : 'ring-red-200'
+                      )}
+                    >
+                      <span className="font-medium">{tooth}</span>
+                      {isAbsent && (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="w-full h-0.5 bg-red-500 transform rotate-45"></div>
+                        </div>
+                      )}
+                      {diagnosis && (
+                        <div 
+                          className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full"
+                          style={{ backgroundColor: diagnosis.diagnosis === 'Sain' ? '#10B981' : '#EF4444' }}
+                        />
+                      )}
+                    </button>
+                  </div>
+                  {diagnosis && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onToothSelect(tooth, false, true); }}
+                      className="mt-1 text-xs text-blue-600 hover:text-blue-800 hover:underline focus:outline-none"
+                    >
+                      Nouveau diagnostic
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex gap-2 flex-wrap">
         {teeth.map((tooth) => {
           const diagnosis = getToothDiagnosis(tooth);
           const isAbsent = absentTeeth.includes(tooth);
@@ -190,6 +272,7 @@ export const ToothChart = ({
           );
         })}
       </div>
+      )}
     </div>
   );
 };

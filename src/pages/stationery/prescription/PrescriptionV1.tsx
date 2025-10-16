@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +11,14 @@ import { Calendar } from '@/components/ui/calendar';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { ChevronDown, Printer, ArrowLeft, User, Calendar as CalendarIcon, Pill, Plus, X, Pencil, Copy, FileText, Info } from 'lucide-react';
+import { 
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList
+} from '@/components/ui/command';
 
 interface Patient {
   id: string;
@@ -24,8 +32,8 @@ interface Patient {
 export function PrescriptionV1() {
   const navigate = useNavigate();
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [isPatientListOpen, setIsPatientListOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [patientComboOpen, setPatientComboOpen] = useState(false);
   const [date, setDate] = useState<Date>(new Date());
   const [duration, setDuration] = useState<number>(1);
   const [durationUnit, setDurationUnit] = useState<'jours' | 'semaines' | 'mois'>('jours');
@@ -37,6 +45,7 @@ export function PrescriptionV1() {
     durationUnit: 'jours' | 'semaines' | 'mois';
     frequency: string;
     instructions?: string;
+    category?: string;
   }>>([{ 
     id: Date.now().toString(),
     name: '', 
@@ -44,7 +53,8 @@ export function PrescriptionV1() {
     duration: 1,
     durationUnit: 'jours',
     frequency: '1x/jour',
-    instructions: ''
+    instructions: '',
+    category: ''
   }]);
   const [notes, setNotes] = useState('');
   const [showPatientSearch, setShowPatientSearch] = useState(false);
@@ -59,7 +69,105 @@ export function PrescriptionV1() {
 
   const handlePatientSelect = (patient: Patient) => {
     setSelectedPatient(patient);
-    setIsPatientListOpen(false);
+  };
+
+  // Valeurs par défaut proposées lors de la sélection d'un médicament
+  const medicationDefaults: Record<string, { dosage: string; frequency: string; duration: number; durationUnit: 'jours' | 'semaines' | 'mois'; instructions?: string }> = {
+    'Paracétamol 500 mg': { dosage: '1 comprimé', frequency: '3x/jour', duration: 5, durationUnit: 'jours' },
+    'Paracétamol 1 g': { dosage: '1 comprimé', frequency: '3x/jour', duration: 5, durationUnit: 'jours' },
+    'Ibuprofène 400 mg': { dosage: '1 comprimé', frequency: '3x/jour', duration: 5, durationUnit: 'jours', instructions: 'À prendre au cours des repas' },
+    'Amoxicilline 1 g': { dosage: '1 comprimé', frequency: '3x/jour', duration: 7, durationUnit: 'jours' },
+    'Amoxicilline/Ac. clavulanique 1 g/125 mg': { dosage: '1 comprimé', frequency: '3x/jour', duration: 7, durationUnit: 'jours' },
+    'Azithromycine 500 mg': { dosage: '1 comprimé', frequency: '1x/jour', duration: 3, durationUnit: 'jours' },
+    'Clindamycine 300 mg': { dosage: '1 gélule', frequency: '3x/jour', duration: 5, durationUnit: 'jours' },
+    'Chlorhexidine bain de bouche 0,12 %': { dosage: '10 ml', frequency: '2x/jour', duration: 7, durationUnit: 'jours', instructions: 'Gargariser 30s, ne pas avaler' },
+    'Chlorhexidine gel 0,2 %': { dosage: 'Application locale', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Nystatine suspension 100 000 UI': { dosage: '1 ml', frequency: '4x/jour', duration: 7, durationUnit: 'jours' },
+    'Miconazole gel buccal': { dosage: 'Application locale', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Aciclovir 200 mg': { dosage: '1 comprimé', frequency: '5x/jour', duration: 5, durationUnit: 'jours' },
+    'Prednisone 20 mg': { dosage: '1 comprimé', frequency: '1x/jour', duration: 5, durationUnit: 'jours', instructions: 'Le matin' },
+    'Triamcinolone pâte 0,1 %': { dosage: 'Application locale', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Acide tranexamique 1 g': { dosage: '1 comprimé', frequency: '3x/jour', duration: 5, durationUnit: 'jours' },
+    'Éponge gélatine hémostatique': { dosage: 'Application locale', frequency: '1x/jour', duration: 1, durationUnit: 'jours' },
+    'Thiocolchicoside 4 mg': { dosage: '1 comprimé', frequency: '2x/jour', duration: 5, durationUnit: 'jours' },
+    'Hydroxyzine 25 mg': { dosage: '1 comprimé', frequency: '1x/jour', duration: 3, durationUnit: 'jours', instructions: 'Au coucher' },
+    'Fluorure de sodium gel 1,23 %': { dosage: 'Application locale', frequency: '1x/jour', duration: 7, durationUnit: 'jours' },
+    'Dentifrice 1450 ppm': { dosage: 'Brossage', frequency: '2x/jour', duration: 1, durationUnit: 'mois' },
+    'Bicarbonate de sodium rinçage 1,4 %': { dosage: 'Rinçage', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Acide hyaluronique gel buccal': { dosage: 'Application locale', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Amoxicilline 2 g (prophylaxie)': { dosage: '2 g (dose unique)', frequency: '1x/jour', duration: 1, durationUnit: 'jours', instructions: "1h avant l'acte" },
+    'Clindamycine 600 mg (prophylaxie)': { dosage: '600 mg (dose unique)', frequency: '1x/jour', duration: 1, durationUnit: 'jours', instructions: "1h avant l'acte" }
+    ,
+    // Ajouts Antibiotiques (valeurs indicatives à adapter selon contexte clinique)
+    'Birodogyl (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Rodogyl (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Amoxil 1g (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Amoxil 500mg (cp)': { dosage: '1 gélule', frequency: '3x/jour', duration: 7, durationUnit: 'jours' },
+    'Amoxil 250mg (poudre en suspension)': { dosage: 'Selon poids', frequency: '2x/jour', duration: 7, durationUnit: 'jours', instructions: 'Adapter selon poids et âge' },
+    'Bispirazole (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Co amoxiclav 1g (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Co amoxiclav 500mg (cp)': { dosage: '1 comprimé', frequency: '3x/jour', duration: 7, durationUnit: 'jours' },
+    'Co amoxiclav 100mg (poudre en suspension)': { dosage: 'Selon poids', frequency: '2x/jour', duration: 7, durationUnit: 'jours', instructions: 'Adapter selon poids et âge' },
+    'Aclav 1g (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' },
+    'Aclav 500mg (cp)': { dosage: '1 comprimé', frequency: '3x/jour', duration: 7, durationUnit: 'jours' },
+    'Aclav 100mg ( sirop en suspension)': { dosage: 'Selon poids', frequency: '2x/jour', duration: 7, durationUnit: 'jours', instructions: 'Adapter selon poids et âge' },
+    'Zamox 1g (cp)': { dosage: '1 comprimé', frequency: '2x/jour', duration: 7, durationUnit: 'jours' }
+  };
+
+  // UI état pour le popover catalogue et recherche
+  const [openCatalogForMed, setOpenCatalogForMed] = useState<string | null>(null);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // Affichage lisible (nom + forme) à partir du libellé
+  const getItemDisplay = (item: string): { label: string; form?: string } => {
+    let label = item;
+    let form: string | undefined;
+    if (/\(cp\)/i.test(label)) {
+      label = label.replace(/\s*\(cp\)\s*/i, '').trim();
+      form = 'cp';
+    }
+    if (/poudre en suspension/i.test(label)) {
+      label = label.replace(/\s*poudre en suspension/ig, '').trim();
+      form = form || 'poudre';
+    }
+    if (/sirop en suspension/i.test(label) || /sirop/i.test(label)) {
+      label = label.replace(/\s*sirop en suspension/ig, '').replace(/\s*sirop/ig, '').trim();
+      form = form || 'sirop';
+    }
+    return { label, form };
+  };
+
+  // Filtre par catégorie et "récents" pour améliorer la navigation
+  const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<string>('');
+
+  // Récents (persistés localement)
+  const [recentPicks, setRecentPicks] = useState<Array<{ category: string; name: string }>>(() => {
+    try {
+      const raw = localStorage.getItem('rx_recent_picks');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('rx_recent_picks', JSON.stringify(recentPicks.slice(0, 24)));
+    } catch {}
+  }, [recentPicks]);
+  const pushRecent = (category: string, name: string) => {
+    setRecentPicks((prev) => {
+      const without = prev.filter((r) => !(r.category === category && r.name === name));
+      return [{ category, name }, ...without].slice(0, 24);
+    });
+  };
+
+  const handlePatientSelectById = (id: string) => {
+    const patient = patients.find(p => p.id === id);
+    if (patient) {
+      setSelectedPatient(patient);
+      setShowPatientSearch(false);
+      setSearchTerm('');
+    }
   };
 
   const handleAddMedication = () => {
@@ -70,7 +178,8 @@ export function PrescriptionV1() {
       duration: 1,
       durationUnit: 'jours',
       frequency: '1x/jour',
-      instructions: ''
+      instructions: '',
+      category: ''
     }]);
   };
 
@@ -81,9 +190,15 @@ export function PrescriptionV1() {
   };
 
   const handleMedicationChange = (id: string, field: string, value: any) => {
-    setMedications(medications.map(med => 
+    // Utiliser l'updater fonctionnel pour éviter les écrasements entre mises à jour successives
+    setMedications(prev => prev.map(med => 
       med.id === id ? { ...med, [field]: value } : med
     ));
+  };
+
+  // Appliquer plusieurs champs d'un coup pour un médicament (évite les problèmes de concurrence)
+  const applyMedicationPatch = (id: string, patch: Partial<{ name: string; category: string; dosage: string; frequency: string; duration: number; durationUnit: 'jours' | 'semaines' | 'mois'; instructions?: string }>) => {
+    setMedications(prev => prev.map(med => med.id === id ? { ...med, ...patch } : med));
   };
 
   const frequencyOptions = [
@@ -105,6 +220,57 @@ export function PrescriptionV1() {
     { value: 'mois', label: 'Mois' }
   ];
 
+  // Catégories de médicaments demandées (affichage en plusieurs colonnes)
+  const categoryOptions = [
+    'Antalgiques',
+    'Antibiotiques',
+    'Antiseptiques / anti-infectieux locaux',
+    'Antifongiques',
+    'Antiviraux',
+    'Anesthésiques locaux',
+    'Corticoïdes',
+    'Hémostatiques / soins anticoagulés',
+    'Troubles TMD / bruxisme / anxiété',
+    'Fluor et prévention',
+    'Divers utiles',
+    'Situations particulières'
+  ];
+
+  // Petit catalogue d'exemples (modifiable) pour accélérer la saisie
+  const medicationCatalog: Record<string, string[]> = {
+    'Antalgiques': ['Paracétamol 500 mg', 'Paracétamol 1 g', 'Ibuprofène 400 mg'],
+    'Antibiotiques': [
+      'Amoxicilline 1 g',
+      'Amoxicilline/Ac. clavulanique 1 g/125 mg',
+      'Azithromycine 500 mg',
+      'Clindamycine 300 mg',
+      // Ajouts demandés
+      'Birodogyl (cp)',
+      'Rodogyl (cp)',
+      'Amoxil 1g (cp)',
+      'Amoxil 500mg (cp)',
+      'Amoxil 250mg (poudre en suspension)',
+      'Bispirazole (cp)',
+      'Co amoxiclav 1g (cp)',
+      'Co amoxiclav 500mg (cp)',
+      'Co amoxiclav 100mg (poudre en suspension)',
+      'Aclav 1g (cp)',
+      'Aclav 500mg (cp)',
+      'Aclav 100mg ( sirop en suspension)',
+      'Zamox 1g (cp)'
+    ],
+    'Antiseptiques / anti-infectieux locaux': ['Chlorhexidine bain de bouche 0,12 %', 'Chlorhexidine gel 0,2 %'],
+    'Antifongiques': ['Nystatine suspension 100 000 UI', 'Miconazole gel buccal'],
+    'Antiviraux': ['Aciclovir 200 mg'],
+    'Anesthésiques locaux': ["Articaïne 4% adrénaline 1:100 000", 'Lidocaïne 2% adrénaline 1:100 000'],
+    'Corticoïdes': ['Prednisone 20 mg', 'Triamcinolone pâte 0,1 %'],
+    'Hémostatiques / soins anticoagulés': ['Acide tranexamique 1 g', 'Éponge gélatine hémostatique'],
+    'Troubles TMD / bruxisme / anxiété': ['Thiocolchicoside 4 mg', 'Hydroxyzine 25 mg'],
+    'Fluor et prévention': ['Fluorure de sodium gel 1,23 %', 'Dentifrice 1450 ppm'],
+    'Divers utiles': ['Bicarbonate de sodium rinçage 1,4 %', 'Acide hyaluronique gel buccal'],
+    'Situations particulières': ['Amoxicilline 2 g (prophylaxie)', 'Clindamycine 600 mg (prophylaxie)']
+  };
+
   const handlePrint = () => {
     const printWindow = window.open('', 'printWindow', 'width=800,height=900');
     if (!printWindow) return;
@@ -113,13 +279,31 @@ export function PrescriptionV1() {
       ? `${selectedPatient.first_name} ${selectedPatient.last_name.toUpperCase()}`
       : 'Nouveau patient';
 
-    const medsList = medications
-      .filter(med => med.name.trim() !== '')
-      .map(med => {
-        const durationText = med.duration > 1 ? `${med.duration} ${med.durationUnit}` : `1 ${med.durationUnit.replace('s$', '')}`;
-        return `• ${med.name} ${med.dosage} - ${med.frequency} - ${durationText}`;
+    const meds = medications.filter(med => med.name.trim() !== '');
+    // Regroupement par catégories pour l'impression
+    const groupedSections = categoryOptions
+      .map(cat => {
+        const catMeds = meds.filter(m => (m.category && m.category === cat) || (!m.category && cat === 'Divers utiles'));
+        if (catMeds.length === 0) return '';
+        const items = catMeds.map(med => {
+          const durationText = med.duration > 1 ? `${med.duration} ${med.durationUnit}` : `1 ${med.durationUnit.replace('s$', '')}`;
+          const note = med.instructions ? `<br/>• Note: ${med.instructions}` : '';
+          return `
+            <div class="medication">
+              <div class="medication-name">${med.name} ${med.dosage}</div>
+              <div class="medication-details">• ${med.frequency} - Durée: ${durationText}${note}</div>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="category-card">
+            <div class="category-title">${cat}</div>
+            ${items}
+          </div>
+        `;
       })
-      .join('<br/>');
+      .filter(Boolean)
+      .join('');
 
     const printContent = `
       <!DOCTYPE html>
@@ -129,7 +313,7 @@ export function PrescriptionV1() {
         <style>
           @page { 
             size: A4; 
-            margin: 2cm 1.5cm;
+            margin: 2cm 1.5cm 2.5cm 1.5cm; /* plus d'espace en bas pour le pied de page */
             @top-center {
               content: "";
             }
@@ -143,6 +327,27 @@ export function PrescriptionV1() {
             font-family: Arial, sans-serif; 
             line-height: 1.6;
             color: #333;
+          }
+          /* Pied de page coordonnées autonome (sans Tailwind) */
+          .contact-footer {
+            margin-top: 10px;
+            font-family: Arial, sans-serif;
+            font-size: 12px;
+            color: #1f2937;
+          }
+          .contact-footer .box {
+            background: #eaf2ff; /* bg-blue-50 */
+            border: 1px solid #bfdbfe; /* border-blue-200 */
+            border-radius: 8px;
+            padding: 12px 16px;
+          }
+          .contact-footer .row { margin: 4px 0; text-align: center; }
+          .contact-footer .emoji { margin-right: 6px; }
+          .print-footer {
+            margin-top: 24px;
+            text-align: center;
+            font-size: 11px;
+            color: #555;
           }
           .header { 
             text-align: center; 
@@ -216,6 +421,25 @@ export function PrescriptionV1() {
             margin-left: 20px;
             color: #4a5568;
           }
+          .categories-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+          }
+          .category-card {
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 10px;
+            background: #fff;
+            break-inside: avoid;
+          }
+          .category-title {
+            font-weight: 600;
+            color: #1a365d;
+            margin-bottom: 8px;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 4px;
+          }
         </style>
       </head>
       <body>
@@ -235,7 +459,7 @@ export function PrescriptionV1() {
         <div class="prescription">
           <div class="prescription-title">TRAITEMENT PRESCRIT</div>
           <div class="medications">
-            ${medsList || '<p>Aucun médicament ajouté</p>'}
+            ${groupedSections ? `<div class="categories-grid">${groupedSections}</div>` : '<p>Aucun médicament ajouté</p>'}
           </div>
           
           ${notes ? `
@@ -247,9 +471,22 @@ export function PrescriptionV1() {
         </div>
 
         <div class="signature">
-          <p>Fait à [Ville], le ${format(date, 'dd/MM/yyyy', { locale: fr })}</p>
+          <p>Fait à Agadir, le ${format(date, 'dd/MM/yyyy', { locale: fr })}</p>
           <div class="signature-line"></div>
           <p>Signature et cachet du médecin</p>
+        </div>
+
+        <!-- Pied de page: phrase + coordonnées -->
+        <div class="print-footer">
+          <p>Ce document est établi à la demande du patient et ne peut être utilisé qu'à des fins médicales.</p>
+          <p>La reproduction ou la modification de ce document est strictement interdite.</p>
+          <div class="contact-footer">
+            <div class="box">
+              <div class="row"><span class="emoji">📞</span>Tél : 06 58 44 43 43 / 05 28 22 22 49</div>
+              <div class="row">السوَيْقة حي المحمدي فوق صالون أمواج</div>
+              <div class="row"><span class="emoji">📍</span>Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</div>
+            </div>
+          </div>
         </div>
       </body>
       </html>
@@ -299,64 +536,64 @@ export function PrescriptionV1() {
                 </Button>
               )}
             </div>
-            
-            {!selectedPatient || showPatientSearch ? (
+
+            {(!selectedPatient || showPatientSearch) ? (
               <div className="space-y-4">
                 <div>
-                  <Label>Rechercher un patient</Label>
-                  <div className="relative mt-1">
-                    <Input
-                      type="text"
-                      placeholder="Nom, prénom ou numéro de dossier..."
-                      className="pr-10 h-11"
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      autoFocus
-                    />
-                    <User className="absolute right-3 top-3 h-5 w-5 text-gray-400" />
-                  </div>
-                  
-                  {searchTerm && (
-                    <div className="mt-2 border rounded-md bg-white shadow-lg max-h-60 overflow-auto">
-                      {filteredPatients.length > 0 ? (
-                        filteredPatients.map((patient) => (
-                          <div
-                            key={patient.id}
-                            className="p-3 hover:bg-blue-50 cursor-pointer border-b last:border-b-0 transition-colors"
-                            onClick={() => {
-                              setSelectedPatient(patient);
-                              setSearchTerm('');
-                              setShowPatientSearch(false);
-                            }}
-                          >
-                            <div className="font-medium text-gray-900">
-                              {patient.first_name} {patient.last_name.toUpperCase()}
-                            </div>
-                            {patient.date_of_birth && (
-                              <div className="text-sm text-gray-600">
-                                Né(e) le {new Date(patient.date_of_birth).toLocaleDateString('fr-FR')}
-                                {patient.phone && ` • ${patient.phone}`}
-                              </div>
-                            )}
+                  <Label>Patient</Label>
+                  <Popover open={patientComboOpen} onOpenChange={setPatientComboOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        role="combobox"
+                        className={cn(
+                          "mt-1 w-full justify-between h-11",
+                          !selectedPatient && "text-muted-foreground"
+                        )}
+                      >
+                        {selectedPatient ? (
+                          <div className="flex flex-col items-start text-left">
+                            <span className="font-medium">
+                              {selectedPatient.first_name} {selectedPatient.last_name.toUpperCase()}
+                            </span>
+                            <span className="text-xs text-gray-500">
+                              {selectedPatient.phone || 'Sans téléphone'}{selectedPatient.date_of_birth ? ` • Né(e) le ${new Date(selectedPatient.date_of_birth).toLocaleDateString('fr-FR')}` : ''}
+                            </span>
                           </div>
-                        ))
-                      ) : (
-                        <div className="p-3 text-gray-500">Aucun patient trouvé</div>
-                      )}
-                    </div>
-                  )}
-                </div>
-                
-                <div className="flex justify-end">
-                  <Button 
-                    variant="ghost" 
-                    onClick={() => {
-                      setShowPatientSearch(false);
-                      if (selectedPatient) setSearchTerm('');
-                    }}
-                  >
-                    Annuler
-                  </Button>
+                        ) : (
+                          <span>Sélectionner un patient...</span>
+                        )}
+                        <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[420px] p-0" align="start">
+                      <Command>
+                        <CommandInput placeholder="Rechercher un patient..." />
+                        <CommandEmpty>Aucun patient trouvé</CommandEmpty>
+                        <CommandList>
+                          <CommandGroup heading="Patients">
+                            {patients.map((p) => (
+                              <CommandItem
+                                key={p.id}
+                                value={`${p.first_name} ${p.last_name} ${p.phone || ''}`}
+                                onSelect={() => {
+                                  setSelectedPatient(p);
+                                  setPatientComboOpen(false);
+                                }}
+                              >
+                                <div className="flex flex-col">
+                                  <span className="font-medium">{p.first_name} {p.last_name.toUpperCase()}</span>
+                                  <span className="text-xs text-gray-500">
+                                    {p.phone || 'Sans téléphone'}{p.date_of_birth ? ` • Né(e) le ${new Date(p.date_of_birth).toLocaleDateString('fr-FR')}` : ''}
+                                  </span>
+                                </div>
+                              </CommandItem>
+                            ))}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
                 </div>
               </div>
             ) : (
@@ -411,7 +648,8 @@ export function PrescriptionV1() {
                       frequency: '3x/jour',
                       duration: 5,
                       durationUnit: 'jours',
-                      instructions: 'À prendre en cas de douleur, sans dépasser 3g par jour'
+                      instructions: 'À prendre en cas de douleur, sans dépasser 3g par jour',
+                      category: 'Antalgiques'
                     };
                     setMedications(newMeds);
                   }}
@@ -429,7 +667,9 @@ export function PrescriptionV1() {
                       dosage: '', 
                       duration: 1,
                       durationUnit: 'jours',
-                      frequency: '1x/jour'
+                      frequency: '1x/jour',
+                      instructions: '',
+                      category: ''
                     }]);
                   }}
                 >
@@ -458,13 +698,169 @@ export function PrescriptionV1() {
                   
                   <div className="space-y-4">
                     <div>
-                      <Label className="text-sm font-medium text-gray-700">Nom du médicament *</Label>
-                      <Input
-                        placeholder="Ex: PARACETAMOL 1000mg"
-                        value={med.name}
-                        onChange={(e) => handleMedicationChange(med.id, 'name', e.target.value)}
-                        className="mt-1 h-10"
-                      />
+                      <Label className="text-sm font-medium text-gray-700">Choisir par catégories</Label>
+                      <div className="mt-1 flex items-center gap-3">
+                        <Popover open={openCatalogForMed === med.id} onOpenChange={(o) => {
+                          setOpenCatalogForMed(o ? med.id : null);
+                          if (!o) setCatalogSearch('');
+                        }}>
+                          <PopoverTrigger asChild>
+                            <Button type="button" variant="outline" className="h-10 text-sm">
+                              Choisir par catégories
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-[1040px] max-h-[640px] overflow-auto" align="start">
+                            <div className="p-2 sticky top-0 bg-white border-b space-y-2">
+                              <Input
+                                placeholder="Rechercher un médicament..."
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                className="h-9"
+                              />
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={catalogCategoryFilter === '' ? 'default' : 'outline'}
+                                  className="h-8"
+                                  onClick={() => setCatalogCategoryFilter('')}
+                                >
+                                  Toutes
+                                </Button>
+                                {categoryOptions.map((c) => (
+                                  <Button
+                                    key={c}
+                                    type="button"
+                                    size="sm"
+                                    variant={catalogCategoryFilter === c ? 'default' : 'outline'}
+                                    className="h-8"
+                                    onClick={() => setCatalogCategoryFilter(c)}
+                                  >
+                                    {c}
+                                  </Button>
+                                ))}
+                              </div>
+                            </div>
+                            {recentPicks.length > 0 && (
+                              <div className="p-2">
+                                <div className="border rounded-md p-2 mb-2">
+                                  <div className="font-medium text-sm mb-2 text-gray-800">Récents</div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {recentPicks
+                                      .filter(r => (catalogCategoryFilter ? r.category === catalogCategoryFilter : true))
+                                      .filter(r => (catalogSearch.trim() ? normalize(r.name).includes(normalize(catalogSearch)) : true))
+                                      .slice(0, 12)
+                                      .map((r) => (
+                                        <Button
+                                          key={r.category + '::' + r.name}
+                                          type="button"
+                                          variant="secondary"
+                                          size="sm"
+                                          className="h-9"
+                                          onClick={() => {
+                                            const def = medicationDefaults[r.name];
+                                            applyMedicationPatch(med.id, {
+                                              name: r.name,
+                                              category: r.category,
+                                              ...(def ? {
+                                                dosage: def.dosage,
+                                                frequency: def.frequency,
+                                                duration: def.duration,
+                                                durationUnit: def.durationUnit,
+                                                instructions: def.instructions
+                                              } : {})
+                                            });
+                                            pushRecent(r.category, r.name);
+                                            setOpenCatalogForMed(null);
+                                            setCatalogSearch('');
+                                          }}
+                                        >
+                                          {(() => { const d = getItemDisplay(r.name); return (
+                                            <span className="flex items-center gap-2">
+                                              <span className="whitespace-normal text-left">{d.label}</span>
+                                              {d.form && <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 border text-gray-700">{d.form}</span>}
+                                            </span>
+                                          ); })()}
+                                        </Button>
+                                      ))}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 p-2">
+                              {(catalogCategoryFilter ? [catalogCategoryFilter] : categoryOptions).map((cat) => {
+                                const itemsAll = (medicationCatalog[cat] || []);
+                                const items = catalogSearch.trim()
+                                  ? itemsAll.filter((it) => normalize(it).includes(normalize(catalogSearch)))
+                                  : itemsAll;
+                                if (catalogSearch.trim() && items.length === 0) return null;
+                                return (
+                                  <div key={cat} className="border border-gray-200 rounded-md p-3 hover:shadow-sm transition-shadow">
+                                    <div className="font-semibold text-[13px] mb-3 text-gray-800 flex items-center gap-2">
+                                      <span>{cat}</span>
+                                      <span className="text-xs text-gray-500">({items.length})</span>
+                                    </div>
+                                    <div className="flex flex-col gap-2">
+                                      {items.map((item) => {
+                                        const selected = med.name === item && med.category === cat;
+                                        return (
+                                          <Button
+                                            key={item}
+                                            type="button"
+                                            variant="ghost"
+                                            className={"justify-start h-10 text-[14px] items-start whitespace-normal text-left " + (selected ? "bg-green-500 text-white hover:bg-green-600" : "")}
+                                            onClick={() => {
+                                              const def = medicationDefaults[item];
+                                              applyMedicationPatch(med.id, {
+                                                name: item,
+                                                category: cat,
+                                                ...(def ? {
+                                                  dosage: def.dosage,
+                                                  frequency: def.frequency,
+                                                  duration: def.duration,
+                                                  durationUnit: def.durationUnit,
+                                                  instructions: def.instructions
+                                                } : {})
+                                              });
+                                              pushRecent(cat, item);
+                                              setOpenCatalogForMed(null);
+                                              setCatalogSearch('');
+                                            }}
+                                          >
+                                            {(() => { const d = getItemDisplay(item); return (
+                                              <span className="flex items-center gap-2">
+                                                <span className="whitespace-normal text-left">{d.label}</span>
+                                                {d.form && <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 border text-gray-700">{d.form}</span>}
+                                              </span>
+                                            ); })()}
+                                          </Button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                        <div className="text-sm text-gray-600">
+                          {med.name?.trim() ? (
+                            <span>
+                              <span className="font-medium text-gray-800">{med.name}</span>
+                              {med.category ? <span className="text-gray-500"> • {med.category}</span> : null}
+                            </span>
+                          ) : (
+                            <span className="italic text-gray-500">Aucun médicament sélectionné</span>
+                          )}
+                        </div>
+                        {med.name?.trim() && (
+                          <Button type="button" variant="ghost" size="sm" className="h-8" onClick={() => {
+                            applyMedicationPatch(med.id, { name: '', category: '' });
+                          }}>
+                            Effacer
+                          </Button>
+                        )}
+                      </div>
                     </div>
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -667,11 +1063,20 @@ export function PrescriptionV1() {
               </div>
               
               <div className="border-2 border-gray-100 rounded bg-white p-4 min-h-[800px] overflow-auto">
-                <div className="text-center mb-6">
-                  <h1 className="text-xl font-bold text-blue-800">ORDONNANCE MÉDICALE</h1>
-                  <p className="text-gray-700">Dr. [Votre Nom] - [Spécialité]</p>
-                  <p className="text-sm text-gray-600">[Adresse du cabinet] - Tél: [Votre téléphone]</p>
-                  <p className="text-xs text-gray-500 mt-1">N° RPPS: [Votre numéro RPPS]</p>
+                <div className="flex items-center justify-between mb-6">
+                  <div className="w-24 h-24">
+                    <img 
+                      src="/images/logo.png" 
+                      alt="Logo du cabinet" 
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <div className="text-center flex-1">
+                    <h1 className="text-xl font-bold text-blue-800">CENTRE DE MÉDECINE DENTAIRE SPÉCIALISÉE</h1>
+                    <p className="text-gray-700 font-medium">Dr. IKRAM JADDI</p>
+                    <p className="text-sm text-gray-700">Médecin dentiste attachée</p>
+                    <p className="text-sm text-gray-700">à l'hôpital Ibn Rochd Casablanca</p>
+                  </div>
                 </div>
                 
                 <div className="border-t border-b border-gray-200 py-3 my-4">
@@ -703,32 +1108,38 @@ export function PrescriptionV1() {
                   </h3>
                   
                   {medications.filter(m => m.name.trim() !== '').length > 0 ? (
-                    <ul className="space-y-4">
-                      {medications
-                        .filter(m => m.name.trim() !== '')
-                        .map((med, index) => {
-                          const durationText = med.duration > 1 
-                            ? `${med.duration} ${med.durationUnit}` 
-                            : `1 ${med.durationUnit.replace('s$', '')}`;
-                            
-                          return (
-                            <li key={med.id} className="border-b border-gray-100 pb-3 last:border-0 last:pb-0">
-                              <div className="font-medium text-blue-700">
-                                {med.name}
-                              </div>
-                              <div className="ml-4 text-gray-800">
-                                <p>• {med.dosage} - {med.frequency}</p>
-                                <p>• Durée: {durationText}</p>
-                                {med.instructions && (
-                                  <p className="mt-1 text-sm text-gray-600">
-                                    <span className="font-medium">Note:</span> {med.instructions}
-                                  </p>
-                                )}
-                              </div>
-                            </li>
-                          );
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {categoryOptions.map((cat) => {
+                        const catMeds = medications.filter(m => m.name.trim() !== '' && ((m.category && m.category === cat) || (!m.category && cat === 'Divers utiles')));
+                        if (catMeds.length === 0) return null;
+                        return (
+                          <div key={cat} className="border border-gray-200 rounded p-3">
+                            <div className="font-semibold text-gray-800 mb-2">{cat}</div>
+                            <ul className="space-y-3">
+                              {catMeds.map((med) => {
+                                const durationText = med.duration > 1 
+                                  ? `${med.duration} ${med.durationUnit}` 
+                                  : `1 ${med.durationUnit.replace('s$', '')}`;
+                                return (
+                                  <li key={med.id} className="border-b border-gray-100 pb-2 last:border-0 last:pb-0">
+                                    <div className="font-medium text-blue-700">{med.name}</div>
+                                    <div className="ml-4 text-gray-800">
+                                      <p>• {med.dosage} - {med.frequency}</p>
+                                      <p>• Durée: {durationText}</p>
+                                      {med.instructions && (
+                                        <p className="mt-1 text-sm text-gray-600">
+                                          <span className="font-medium">Note:</span> {med.instructions}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        );
                       })}
-                    </ul>
+                    </div>
                   ) : (
                     <p className="text-gray-500 italic">Aucun médicament ajouté</p>
                   )}
@@ -743,7 +1154,7 @@ export function PrescriptionV1() {
                 
                 <div className="mt-12 pt-4 text-right">
                   <p className="text-sm text-gray-600">
-                    Fait à [Ville], le {format(date, 'dd/MM/yyyy', { locale: fr })}
+                    Fait à Agadir, le {format(date, 'dd/MM/yyyy', { locale: fr })}
                   </p>
                   <div className="mt-10">
                     <div className="inline-block border-t border-gray-400 w-48 mt-2"></div>
@@ -751,10 +1162,25 @@ export function PrescriptionV1() {
                   </div>
                 </div>
                 
-                <div className="mt-8 pt-4 border-t text-center">
-                  <p className="text-xs text-gray-500">
+                <div className="mt-8 pt-4 text-center">
+                  <p className="text-xs text-gray-500 mb-4">
                     Ordonnance valable {duration} {durationUnit} à compter de la date d'édition
                   </p>
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-gray-700">
+                    <div className="font-medium text-blue-800 mb-2">Coordonnées du cabinet</div>
+                    <div className="space-y-1">
+                      <p className="flex items-center justify-center">
+                        <span className="inline-block mr-2">📞</span>
+                        <span>Tél : 06 58 44 43 43 / 05 28 22 22 49</span>
+                      </p>
+                      <p className="flex items-start justify-center">
+                        <span>
+                          <span className="block">السوَيْقة حي المحمدي فوق صالون أمواج</span>
+                          <span>📍Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</span>
+                        </span>
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 interface Patient {
   id: string;
@@ -41,19 +41,9 @@ export function Patients() {
 
   const fetchPatients = async () => {
     try {
-      const { data, error } = await supabase
-        .from("patients")
-        .select(`
-          id,
-          first_name,
-          last_name,
-          phone,
-          created_at,
-          insurance:insurance(provider)
-        `)
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
+      // Fetch from backend API
+      const data = await fetchJson<any[]>(`/api/patients`);
+      // If needed, enrich with insurance: fetch /api/insurance per patient (skipped for perf)
       setPatients(data || []);
     } catch (error) {
       console.error("Erreur:", error);
@@ -78,30 +68,33 @@ export function Patients() {
     const formData = new FormData(e.currentTarget);
     
     try {
-      const { data: patientData, error: patientError } = await supabase
-        .from("patients")
-        .insert({
-          first_name: formData.get("firstName") as string,
-          last_name: formData.get("lastName") as string,
-          phone: formData.get("phone") as string,
-          email: formData.get("email") as string,
-          cin: formData.get("cin") as string || null,
-          date_of_birth: formData.get("birthDate") as string,
-          address: formData.get("address") as string,
-          allergies: formData.get("allergies") as string,
-          medical_history: formData.get("medicalHistory") as string,
-        })
-        .select()
-        .single();
+      // Create patient via backend API
+      const patientPayload = {
+        first_name: formData.get("firstName"),
+        last_name: formData.get("lastName"),
+        phone: formData.get("phone"),
+        email: formData.get("email") || null,
+        cin: (formData.get("cin") as string) || null,
+        date_of_birth: formData.get("birthDate") || null,
+        address: formData.get("address") || null,
+        allergies: formData.get("allergies") || null,
+        medical_history: formData.get("medicalHistory") || null,
+      } as any;
 
-      if (patientError) throw patientError;
+      const patientData = await fetchJson<any>(`/api/patients`, {
+        method: 'POST',
+        body: JSON.stringify(patientPayload)
+      });
 
       const insurance = formData.get("insurance") as string;
       if (insurance && insurance !== "none" && patientData) {
-        await supabase.from("insurance").insert({
-          patient_id: patientData.id,
-          provider: insurance,
-          policy_number: formData.get("insuranceNumber") as string,
+        await fetchJson(`/api/insurance`, {
+          method: 'POST',
+          body: JSON.stringify({
+            patient_id: patientData.id,
+            provider: insurance,
+            policy_number: formData.get("insuranceNumber") || null,
+          })
         });
       }
 
@@ -111,12 +104,12 @@ export function Patients() {
       });
       setOpen(false);
       fetchPatients();
-    } catch (error) {
+    } catch (error: any) {
       console.error("Erreur:", error);
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Impossible d'ajouter le patient",
+        description: error?.message || "Impossible d'ajouter le patient",
       });
     }
   };
@@ -139,6 +132,8 @@ export function Patients() {
           <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Ajouter un nouveau patient</DialogTitle>
+              {/* Accessibilité: description minimale */}
+              <p className="sr-only">Formulaire de création d'un patient</p>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">

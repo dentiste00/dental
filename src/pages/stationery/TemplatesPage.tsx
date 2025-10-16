@@ -20,17 +20,6 @@ export function TemplatesPage() {
       }
     },
     {
-      id: 'treatment-quote',
-      name: "Devis de traitement",
-      description: "Créez des devis détaillés pour les traitements dentaires",
-      lastModified: "Modifié le 05/10/2023",
-      icon: <FileText className="h-6 w-6 text-amber-500" />,
-      color: 'bg-amber-100',
-      action: (id: string) => {
-        // À implémenter
-      }
-    },
-    {
       id: 'prescription',
       name: "Ordonnance",
       description: "Créez des ordonnances pour vos patients",

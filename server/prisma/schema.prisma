@@ -1,0 +1,141 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model patients {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  first_name        String
+  last_name         String
+  email             String?             @db.VarChar(255)
+  phone             String?             @db.VarChar(50)
+  cin               String?             @db.VarChar(20)
+  date_of_birth     String?             @db.VarChar(20)
+  address           String?             @db.VarChar(255)
+  blood_type        String?             @db.VarChar(10)
+  allergies         String?             @db.VarChar(1024)
+  medical_history   String?
+  emergency_contact String?             @db.VarChar(255)
+  emergency_phone   String?             @db.VarChar(50)
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
+  appointments      appointments[]
+  treatments        dental_treatments[]
+  documents         documents[]
+  fdi_diagnoses     fdi_diagnoses[]
+  insurance         insurance[]
+  payments          payments[]
+  global_plan_label global_plan_labels? @relation("patient_global_plan")
+}
+
+model appointments {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id String   @db.Uuid
+  date       String   @db.VarChar
+  time       String   @db.VarChar
+  type       String
+  status     String
+  notes      String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient    patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_appointments_patient_id")
+}
+
+model dental_treatments {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id       String   @db.Uuid
+  tooth_number     Int
+  treatment_type   String
+  treatment_date   String?  @db.VarChar
+  notes            String?
+  price            Decimal? @db.Decimal(12, 2)
+  amount_paid      Decimal? @db.Decimal(12, 2)
+  remaining_amount Decimal? @db.Decimal(12, 2)
+  status           String?  @db.VarChar(20)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient          patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_dental_treatments_patient_id")
+}
+
+model payments {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id       String   @db.Uuid
+  date             String   @db.VarChar
+  total_amount     Decimal  @db.Decimal(12, 2)
+  paid_amount      Decimal  @db.Decimal(12, 2)
+  remaining_amount Decimal? @db.Decimal(12, 2)
+  method           String?
+  type             String
+  status           String
+  notes            String?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient          patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_payments_patient_id")
+}
+
+model documents {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id    String   @db.Uuid
+  document_name String
+  date          String   @db.VarChar
+  document_type String?
+  document_url  String?
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient       patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_documents_patient_id")
+}
+
+model insurance {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id          String   @db.Uuid
+  provider            String
+  policy_number       String?
+  coverage_percentage Int?
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient             patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_insurance_patient_id")
+}
+
+model fdi_diagnoses {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id   String   @db.Uuid
+  tooth_number String
+  tooth_type   String
+  position     String
+  diagnosis    String
+  treatments   String[]
+  duration     Int
+  priority     String
+  cost         Decimal? @db.Decimal(12, 2)
+  notes        String?
+  date         String?  @db.VarChar
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient      patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_fdi_diagnoses_patient_id")
+}
+
+model global_plan_labels {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id String   @unique @db.Uuid
+  label      String
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  patient    patients @relation("patient_global_plan", fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_global_plan_patient_id")
+}

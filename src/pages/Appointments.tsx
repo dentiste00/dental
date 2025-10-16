@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { format, addDays, startOfWeek, addWeeks, formatISO, parseISO, isSameDay, isToday, isBefore, addHours } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
@@ -106,17 +106,8 @@ export function Appointments() {
     try {
       console.log("Début de la récupération des rendez-vous...");
       
-      // D'abord, récupérer les rendez-vous sans la jointure
-      const { data: appointmentsData, error: appointmentsError } = await supabase
-        .from("appointments")
-        .select('*')
-        .order("date", { ascending: true });
-
-      if (appointmentsError) {
-        console.error("Erreur lors de la récupération des rendez-vous:", appointmentsError);
-        throw appointmentsError;
-      }
-
+      // Récupérer les rendez-vous depuis l'API backend
+      const appointmentsData = await fetchJson<Appointment[]>(`/api/appointments`);
       console.log("Rendez-vous récupérés:", appointmentsData);
 
       // Ensuite, récupérer les informations des patients séparément
@@ -124,21 +115,13 @@ export function Appointments() {
       let patientsData: { [key: string]: any } = {};
 
       if (patientIds.length > 0) {
-        const { data: patients, error: patientsError } = await supabase
-          .from("patients")
-          .select('id, first_name, last_name')
-          .in('id', patientIds);
-
-        if (patientsError) {
-          console.error("Erreur lors de la récupération des patients:", patientsError);
-          // On continue même s'il y a une erreur avec les patients
-        } else if (patients) {
-          // Créer un objet avec l'ID du patient comme clé pour un accès rapide
-          patientsData = patients.reduce((acc, patient) => {
-            acc[patient.id] = patient;
-            return acc;
-          }, {} as { [key: string]: any });
-        }
+        const patients = await fetchJson<{ id: string; first_name: string; last_name: string }[]>(`/api/patients`);
+        // Filtrer sur les IDs présents si la liste est grande
+        const filtered = patients.filter(p => patientIds.includes(p.id));
+        patientsData = filtered.reduce((acc, patient) => {
+          acc[patient.id] = patient;
+          return acc;
+        }, {} as { [key: string]: any });
       }
 
       // Fusionner les données des rendez-vous avec les données des patients
@@ -163,13 +146,9 @@ export function Appointments() {
 
   const fetchPatients = async () => {
     try {
-      const { data, error } = await supabase
-        .from("patients")
-        .select("id, first_name, last_name")
-        .order("first_name");
-
-      if (error) throw error;
-      setPatients(data || []);
+      const data = await fetchJson<Patient[]>(`/api/patients`);
+      // Ordonner côté client par first_name pour garder le comportement
+      setPatients((data || []).sort((a, b) => a.first_name.localeCompare(b.first_name)));
     } catch (error) {
       console.error("Erreur:", error);
     }
@@ -197,16 +176,17 @@ export function Appointments() {
         ? format(selectedTimeSlot.date, 'yyyy-MM-dd')
         : formData.get("date") as string;
 
-      const { error } = await supabase.from("appointments").insert({
-        patient_id: formData.get("patient") as string,
-        date: date,
-        time: time,
-        type: formData.get("treatment") as string,
-        status: "scheduled",
-        notes: formData.get("notes") as string,
+      await fetchJson(`/api/appointments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          patient_id: formData.get("patient"),
+          date,
+          time,
+          type: formData.get("treatment"),
+          status: "scheduled",
+          notes: formData.get("notes"),
+        })
       });
-
-      if (error) throw error;
 
       toast({
         title: "Rendez-vous créé",

@@ -59,7 +59,6 @@ const App = () => (
               <Route path="certificate/medical" element={<MedicalCertificateV2 />} />
               <Route path="prescription" element={<PrescriptionV1 />} />
               <Route path="templates" element={<TemplatesPage />} />
-              <Route path="documents" element={<div className="p-4">Documents - Page en construction</div>} />
             </Route>
           </Route>
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

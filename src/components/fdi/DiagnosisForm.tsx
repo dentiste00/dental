@@ -108,8 +108,6 @@ export const DiagnosisForm = ({ toothNumber, initialDiagnosis, onSave, onCancel,
     setNotes('');
   };
 
-  const totalPrice = selectedTreatments.reduce((sum, t) => sum + t.price, 0);
-  const totalDuration = selectedTreatments.reduce((sum, t) => sum + t.duration, 0);
 
   // Les traitements disponibles sont gérés directement dans le rendu via les catégories
 
@@ -219,9 +217,6 @@ export const DiagnosisForm = ({ toothNumber, initialDiagnosis, onSave, onCancel,
                         >
                           <div>
                             <p className="font-medium">{treatment.name}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {treatment.duration} min • {treatment.price} DHS
-                            </p>
                           </div>
                         </div>
                       ))}
@@ -244,9 +239,6 @@ export const DiagnosisForm = ({ toothNumber, initialDiagnosis, onSave, onCancel,
                 >
                   <div>
                     <p className="font-medium">{treatment.name}</p>
-                    <p className="text-sm text-muted-foreground">
-                      {treatment.duration} min • {treatment.price} DHS
-                    </p>
                   </div>
                   <Button 
                     type="button" 
@@ -258,10 +250,6 @@ export const DiagnosisForm = ({ toothNumber, initialDiagnosis, onSave, onCancel,
                   </Button>
                 </div>
               ))}
-            </div>
-            <div className="flex justify-between pt-3 text-sm font-medium border-t mt-3">
-              <span>Total :</span>
-              <span className="font-medium">{totalPrice} DHS • {totalDuration} min</span>
             </div>
           </div>
         )}

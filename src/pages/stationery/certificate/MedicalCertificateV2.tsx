@@ -11,6 +11,14 @@ import { Calendar } from '@/components/ui/calendar';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { ChevronDown, Printer, ArrowLeft, User, Calendar as CalendarIcon } from 'lucide-react';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList
+} from '@/components/ui/command';
 
 interface Patient {
   id: string;
@@ -56,6 +64,12 @@ export function MedicalCertificateV2() {
     const printContent = printRef.current?.cloneNode(true) as HTMLElement;
     if (!printContent) return;
     
+    // S'assurer que le pied de page est visible
+    const footer = printContent.querySelector('.mt-8.pt-4.text-center');
+    if (footer) {
+      footer.classList.add('print-footer');
+    }
+    
     // Créer une nouvelle fenêtre avec un nom spécifique pour éviter 'about:blank'
     const printWindow = window.open('', 'printWindow');
     if (!printWindow) return;
@@ -95,14 +109,24 @@ export function MedicalCertificateV2() {
             .print-content {
               width: 100%;
               max-width: 210mm;
-              min-height: 297mm;
+              min-height: 100vh;
               margin: 0 auto;
               padding: 15mm;
               box-sizing: border-box;
               position: relative;
               background: white;
               box-shadow: 0 0 10px rgba(0,0,0,0.1);
-              page-break-after: always;
+              display: flex;
+              flex-direction: column;
+            }
+            
+            .print-footer {
+              position: absolute;
+              bottom: 20px;
+              left: 0;
+              right: 0;
+              padding: 0 15mm;
+              margin-top: 30px;
             }
             
             .no-print {
@@ -283,6 +307,24 @@ export function MedicalCertificateV2() {
               }
             }
             
+            /* Pied de page coordonnées autonome (sans Tailwind) */
+            .contact-footer {
+              margin-top: 10px;
+              font-family: Arial, sans-serif;
+              font-size: 12px;
+              color: #1f2937; /* gris foncé */
+            }
+            .contact-footer .box {
+              background: #eaf2ff; /* équivalent bg-blue-50 */
+              border: 1px solid #bfdbfe; /* équivalent border-blue-200 */
+              border-radius: 8px;
+              padding: 12px 16px;
+            }
+            .contact-footer .row { margin: 4px 0; text-align: center; }
+            .contact-footer .muted { font-size: 11px; color: #6b7280; text-align: center; margin-bottom: 6px; }
+            .contact-footer .emoji { margin-right: 6px; }
+            /* Laisser en flux sous la phrase du pied de page */
+            
             ${Array.from(styles)
               .map(sheet => {
                 try {
@@ -302,6 +344,14 @@ export function MedicalCertificateV2() {
               <div class="certificate-footer">
                 <p>Ce document est établi à la demande du patient et ne peut être utilisé qu'à des fins médicales.</p>
                 <p>La reproduction ou la modification de ce certificat est strictement interdite.</p>
+                <!-- Coordonnées sous la phrase du pied de page -->
+                <div class="contact-footer">
+                  <div class="box">
+                    <div class="row"><span class="emoji">📞</span>Tél : 06 58 44 43 43 / 05 28 22 22 49</div>
+                    <div class="row">السوَيْقة حي المحمدي فوق صالون أمواج</div>
+                    <div class="row"><span class="emoji">📍</span>Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -389,39 +439,32 @@ export function MedicalCertificateV2() {
                 <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-[300px] p-0" align="start">
-              <div className="p-2 border-b">
-                <Input
-                  placeholder="Rechercher un patient..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="h-9"
-                />
-              </div>
-              <div className="max-h-[300px] overflow-y-auto">
-                {filteredPatients.length > 0 ? (
-                  filteredPatients.map((patient) => (
-                    <div
-                      key={patient.id}
-                      className="p-2 hover:bg-accent cursor-pointer"
-                      onClick={() => handlePatientSelect(patient)}
-                    >
-                      <div className="font-medium">
-                        {patient.first_name} {patient.last_name}
-                      </div>
-                      {patient.phone && (
-                        <div className="text-sm text-muted-foreground">
-                          {patient.phone}
+            <PopoverContent className="w-[420px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Rechercher un patient..." />
+                <CommandEmpty>Aucun patient trouvé</CommandEmpty>
+                <CommandList>
+                  <CommandGroup heading="Patients">
+                    {patients.map((p) => (
+                      <CommandItem
+                        key={p.id}
+                        value={`${p.first_name} ${p.last_name} ${p.phone || ''}`}
+                        onSelect={() => {
+                          setSelectedPatient(p);
+                          setIsPatientListOpen(false);
+                        }}
+                      >
+                        <div className="flex flex-col">
+                          <span className="font-medium">{p.first_name} {p.last_name.toUpperCase()}</span>
+                          <span className="text-xs text-gray-500">
+                            {p.phone || 'Sans téléphone'}{p.date_of_birth ? ` • Né(e) le ${new Date(p.date_of_birth).toLocaleDateString('fr-FR')}` : ''}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  <div className="p-4 text-center text-sm text-muted-foreground">
-                    Aucun patient trouvé
-                  </div>
-                )}
-              </div>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
             </PopoverContent>
           </Popover>
         </div>
@@ -966,37 +1009,62 @@ export function MedicalCertificateV2() {
                   }
                       
                       @media print {
-                        body {
-                          padding: 0;
-                          margin: 0;
+                        body, html {
+                          padding: 0 !important;
+                          margin: 0 !important;
+                          height: 100%;
                         }
                         
                         .print-content {
-                          padding: 0;
-                          margin: 0;
+                          padding: 15mm !important;
+                          margin: 0 auto !important;
+                          min-height: 100% !important;
+                          height: auto !important;
+                          position: relative;
+                          page-break-after: always;
                         }
                         
                         .certificate-header {
                           margin-top: 0;
-                          padding-top: 10mm;
+                          padding-top: 0;
                         }
                         
-                        .certificate-footer {
-                          margin-bottom: 10mm;
+                        .certificate-footer, .print-footer {
+                          position: absolute;
+                          bottom: 15mm;
+                          left: 15mm;
+                          right: 15mm;
+                          margin: 0;
+                          padding: 0;
+                          width: auto;
                         }
                         
                         .no-print {
                           display: none !important;
                         }
+                        
+                        @page {
+                          size: A4;
+                          margin: 15mm 15mm 25mm 15mm;
+                        }
                       }
                 `}
               </style>
 
-              {/* En-tête simplifié */}
-              <div className="certificate-header">
-                <div className="header-content">
-                  <div className="doctor-name">Dr IKRAM JADDI</div>
-                  <div className="certificate-title">CERTIFICAT MÉDICAL</div>
+              {/* En-tête du certificat */}
+              <div className="flex items-center justify-between mb-6">
+                <div className="w-24 h-24">
+                  <img 
+                    src="/images/logo.png" 
+                    alt="Logo du cabinet" 
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="text-center flex-1">
+                  <h1 className="text-xl font-bold text-blue-800">CENTRE DE MÉDECINE DENTAIRE SPÉCIALISÉE</h1>
+                  <p className="text-gray-700 font-medium">Dr. IKRAM JADDI</p>
+                  <p className="text-sm text-gray-700">Médecin dentiste attachée</p>
+                  <p className="text-sm text-gray-700">à l'hôpital Ibn Rochd Casablanca</p>
                 </div>
               </div>
 
@@ -1106,38 +1174,40 @@ export function MedicalCertificateV2() {
                       ))}
                     </div>
                   </div>
-                )}
-
-                {/* Zone de signature et cachet */}
-                <div className="mt-16">
-                  <div className="flex justify-between items-end">
+                )}  
                     <div className="text-center w-1/2">
-                      <div className="mb-2">
-                        
-                        <div className="signature-label">Signature du médecin</div>
-                      </div>
-                    </div>
-                    
-                    <div className="text-center w-1/2 relative">
-                      <div className="inline-block border-2 border-dashed border-gray-300 p-4 rounded-lg">
-                        <div className="text-xs text-black-500">Cachet </div>
-                      </div>
-                      <div className="absolute -bottom-8 left-0 right-0 text-center">
-                        <div className="text-xs text-gray-600">Fait à Agadir, le {format(new Date(), 'dd/MM/yyyy')}</div>
-                      </div>
+                      <div className="inline-block border-t border-gray-400 w-32 mt-2"></div>
+                      <p className="text-sm text-gray-600">Signature et cachet du médecin</p>
                     </div>
                   </div>
-                  
-                  <div className="mt-16 text-center text-xs text-black-500">
-                    <p>Cabinet dentaire Dr. IKRAM JADDI - Agadir</p>
+                </div>
+                
+                <div className="mt-8 pt-4 border-t text-center">
+                  <p className="text-xs text-gray-500">
+                    Fait à Agadir, le {format(new Date(), 'dd/MM/yyyy')}
+                  </p>
+                </div>
+                
+                <div className="print-footer">
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-gray-700">
+                    <div className="space-y-1">
+                      <p className="flex items-center justify-center">
+                        <span className="inline-block mr-2">📞</span>
+                        <span>Tél : 06 58 44 43 43 / 05 28 22 22 49</span>
+                      </p>
+                      <p className="flex items-start justify-center">
+                        <span>
+                          <span className="block">السوَيْقة حي المحمدي فوق صالون أمواج</span>
+                          <span>📍Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</span>
+                        </span>
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
   );
 }
 
