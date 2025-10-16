@@ -45,6 +45,7 @@ import {
   X,
   Save
 } from "lucide-react";
+import { fetchJson } from "@/lib/api";
 
 interface PatientData {
   id: string;
@@ -614,31 +615,7 @@ export function PatientProfile() {
   };
 
   // Helper API simple
-  const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || 'http://localhost:4000';
   const S3_PUBLIC_BASE = (import.meta as any)?.env?.VITE_S3_PUBLIC_BASE || '';
-  const fetchJson = async <T,>(url: string, init?: RequestInit): Promise<T> => {
-    const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
-    const res = await fetch(fullUrl, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });
-    if (!res.ok) {
-      let msg = await res.text().catch(() => '');
-      try { const j = JSON.parse(msg); msg = j.error || msg; } catch {}
-      throw new Error(msg || `HTTP ${res.status}`);
-    }
-    // Handle 204 No Content or empty body
-    if (res.status === 204) {
-      return undefined as unknown as T;
-    }
-    const ct = res.headers.get('content-type') || '';
-    const text = await res.text();
-    if (!text) {
-      return undefined as unknown as T;
-    }
-    if (ct.includes('application/json')) {
-      return JSON.parse(text) as T;
-    }
-    // Try to parse as JSON anyway, otherwise return as any
-    try { return JSON.parse(text) as T; } catch { return text as unknown as T; }
-  };
 
   // Fonction pour charger les traitements dentaires du patient
 
