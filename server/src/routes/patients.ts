@@ -42,9 +42,11 @@ router.get('/:id', async (req, res) => {
 });
 
 const upsertSchema = z.object({
-  first_name: z.string(),
-  last_name: z.string(),
-  email: z.string().email().nullable().optional(),
+  // Rendre les noms optionnels côté API et définir des valeurs par défaut côté serveur
+  first_name: z.string().optional().nullable(),
+  last_name: z.string().optional().nullable(),
+  // Assouplir la validation email: accepter n'importe quelle chaîne ou null
+  email: z.string().nullable().optional(),
   phone: z.string().nullable().optional(),
   cin: z.string().nullable().optional(),
   date_of_birth: z.string().nullable().optional(),
@@ -60,7 +62,17 @@ const upsertSchema = z.object({
 router.post('/', async (req, res) => {
   const parsed = upsertSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const created = await prisma.patients.create({ data: parsed.data });
+
+  const data = parsed.data as any;
+  const firstName = (data.first_name ?? '').toString().trim();
+  const lastName = (data.last_name ?? '').toString().trim();
+  const safeData = {
+    ...data,
+    first_name: firstName || 'Patient',
+    last_name: lastName || 'Inconnu',
+  };
+
+  const created = await prisma.patients.create({ data: safeData });
   res.status(201).json(created);
 });
 
@@ -69,7 +81,20 @@ router.put('/:id', async (req, res) => {
   const { id } = req.params;
   const parsed = upsertSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const updated = await prisma.patients.update({ where: { id }, data: parsed.data });
+
+  const incoming = parsed.data as any;
+  const updateData: any = { ...incoming };
+
+  if ('first_name' in updateData) {
+    const v = (updateData.first_name ?? '').toString().trim();
+    updateData.first_name = v || 'Patient';
+  }
+  if ('last_name' in updateData) {
+    const v = (updateData.last_name ?? '').toString().trim();
+    updateData.last_name = v || 'Inconnu';
+  }
+
+  const updated = await prisma.patients.update({ where: { id }, data: updateData });
   res.json(updated);
 });
 

@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { fetchJson, API_BASE } from "@/lib/api";
+import { fetchJson } from "@/lib/api";
 
 interface Patient {
   id: string;
@@ -78,18 +78,7 @@ export function Patients() {
     const patientId = patientToDelete.id;
     
     try {
-      const response = await fetch(`${API_BASE}/api/patients/${patientId}`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        const error = await response.text().catch(() => 'Erreur inconnue');
-        throw new Error(error);
-      }
+      await fetchJson(`/api/patients/${patientId}`, { method: 'DELETE' });
       
       toast({
         title: "Patient supprimé",
@@ -194,29 +183,29 @@ export function Patients() {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="firstName">Prénom</Label>
-                  <Input id="firstName" name="firstName" required />
+                  <Input id="firstName" name="firstName" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="lastName">Nom</Label>
-                  <Input id="lastName" name="lastName" required />
+                  <Input id="lastName" name="lastName" />
                 </div>
               </div>
               
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="phone">Téléphone</Label>
-                  <Input id="phone" name="phone" type="tel" required />
+                  <Input id="phone" name="phone" type="tel" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="email">Email</Label>
-                  <Input id="email" name="email" type="email" />
+                  <Input id="email" name="email" type="text" />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="birthDate">Date de naissance</Label>
-                  <Input id="birthDate" name="birthDate" type="date" required />
+                  <Input id="birthDate" name="birthDate" type="date" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="cin">CIN</Label>
@@ -224,9 +213,6 @@ export function Patients() {
                     id="cin" 
                     name="cin" 
                     placeholder="Numéro de CIN" 
-                    maxLength={8}
-                    pattern="[A-Za-z]{1,2}[0-9]{6}"
-                    title="Le CIN doit commencer par 1 ou 2 lettres suivies de 6 chiffres"
                   />
                 </div>
               </div>
