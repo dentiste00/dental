@@ -8,7 +8,7 @@
   NPM_FLAGS = "--legacy-peer-deps"
 
 # Désactiver le plugin Next.js
-[plugins]
+[[plugins]]
   package = "@netlify/plugin-nextjs"
   enabled = false
 
