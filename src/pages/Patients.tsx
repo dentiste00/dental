@@ -1,16 +1,17 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, Plus, User, Phone, Calendar, Eye } from "lucide-react";
+import { Search, Plus, User, Phone, Calendar, Eye, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { fetchJson } from "@/lib/api";
+import { fetchJson, API_BASE } from "@/lib/api";
 
 interface Patient {
   id: string;
@@ -34,6 +35,9 @@ export function Patients() {
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [hoveredPatient, setHoveredPatient] = useState<string | null>(null);
+  const [patientToDelete, setPatientToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     fetchPatients();
@@ -62,6 +66,58 @@ export function Patients() {
     const search = searchTerm.toLowerCase();
     return fullName.includes(search) || patient.phone?.includes(searchTerm);
   });
+
+  const handleDeleteClick = (e: React.MouseEvent, patient: Patient) => {
+    e.stopPropagation();
+    setPatientToDelete({
+      id: patient.id,
+      name: `${patient.first_name} ${patient.last_name}`
+    });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!patientToDelete) return;
+    
+    setIsDeleting(true);
+    
+    try {
+      const response = await fetch(`${API_BASE}/api/patients/${patientToDelete.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        const error = await response.text().catch(() => 'Erreur inconnue');
+        throw new Error(error);
+      }
+      
+      toast({
+        title: "✅ Suppression réussie",
+        description: `Le patient ${patientToDelete.name} a été supprimé avec succès.`,
+      });
+      
+      // Mettre à jour la liste des patients
+      fetchPatients();
+    } catch (error: any) {
+      console.error("Erreur:", error);
+      toast({
+        variant: "destructive",
+        title: "❌ Erreur lors de la suppression",
+        description: error?.message || "Une erreur est survenue lors de la suppression du patient.",
+      });
+    } finally {
+      setIsDeleting(false);
+      setPatientToDelete(null);
+    }
+  };
+
+  const handleCancelDelete = () => {
+    setPatientToDelete(null);
+  };
+  };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -253,8 +309,10 @@ export function Patients() {
           return (
             <Card 
               key={patient.id} 
-              className="hover:shadow-lg transition-shadow cursor-pointer hover:border-primary"
+              className="hover:shadow-lg transition-shadow cursor-pointer hover:border-primary relative group"
               onClick={() => navigate(`/patients/${patient.id}`)}
+              onMouseEnter={() => setHoveredPatient(patient.id)}
+              onMouseLeave={() => setHoveredPatient(null)}
             >
               <CardContent className="p-6">
                 <div className="flex items-center justify-between">
@@ -279,11 +337,22 @@ export function Patients() {
                     </div>
                   </div>
                   <div className="flex items-center space-x-3">
-                    {insuranceProvider && (
-                      <Badge className={insuranceColors[insuranceProvider] || "bg-muted text-muted-foreground"}>
-                        {insuranceProvider}
-                      </Badge>
-                    )}
+                    <div className="flex items-center space-x-3">
+                      {insuranceProvider && (
+                        <Badge className={insuranceColors[insuranceProvider] || "bg-muted text-muted-foreground"}>
+                          {insuranceProvider}
+                        </Badge>
+                      )}
+                      <button 
+                        className={`p-2 rounded-full hover:bg-destructive/10 hover:text-destructive transition-all duration-200 ${hoveredPatient === patient.id ? 'opacity-100' : 'opacity-0'}`}
+                        onClick={(e) => handleDeleteClick(e, patient)}
+                        title={`Supprimer ${patient.first_name} ${patient.last_name}`}
+                        onMouseEnter={(e) => e.stopPropagation()}
+                        disabled={isDeleting}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </CardContent>
@@ -295,12 +364,115 @@ export function Patients() {
       {filteredPatients.length === 0 && (
         <Card>
           <CardContent className="p-12 text-center">
-            <User className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-            <h3 className="text-lg font-medium text-foreground mb-2">Aucun patient trouvé</h3>
-            <p className="text-muted-foreground">Essayez de modifier vos critères de recherche</p>
+            <p className="text-muted-foreground">Chargement...</p>
           </CardContent>
         </Card>
-      )}
+      ) : filteredPatients.map((patient) => {
+        const insuranceProvider = patient.insurance && patient.insurance.length > 0 
+          ? patient.insurance[0].provider 
+          : null;
+        
+        return (
+          <Card 
+            key={patient.id} 
+            className="hover:shadow-lg transition-shadow cursor-pointer hover:border-primary relative group"
+            onClick={() => navigate(`/patients/${patient.id}`)}
+            onMouseEnter={() => setHoveredPatient(patient.id)}
+            onMouseLeave={() => setHoveredPatient(null)}
+          >
+            <CardContent className="p-6">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-4">
+                  <div className="h-12 w-12 bg-primary-light rounded-full flex items-center justify-center">
+                    <User className="h-6 w-6 text-primary" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-foreground">
+                      {patient.first_name} {patient.last_name}
+                    </h3>
+                    <div className="flex items-center space-x-4 text-sm text-muted-foreground">
+                      <div className="flex items-center space-x-1">
+                        <Phone className="h-3 w-3" />
+                        <span>{patient.phone || "N/A"}</span>
+                      </div>
+                      <div className="flex items-center space-x-1">
+                        <Calendar className="h-3 w-3" />
+                        <span>Ajouté: {new Date(patient.created_at).toLocaleDateString('fr-FR')}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-3">
+                  <div className="flex items-center space-x-3">
+                    {insuranceProvider && (
+                      <Badge className={insuranceColors[insuranceProvider] || "bg-muted text-muted-foreground"}>
+                        {insuranceProvider}
+                      </Badge>
+                    )}
+                    <button 
+                      className={`p-2 rounded-full hover:bg-destructive/10 hover:text-destructive transition-all duration-200 ${hoveredPatient === patient.id ? 'opacity-100' : 'opacity-0'}`}
+                      onClick={(e) => handleDeleteClick(e, patient)}
+                      title={`Supprimer ${patient.first_name} ${patient.last_name}`}
+                      onMouseEnter={(e) => e.stopPropagation()}
+                      disabled={isDeleting}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
-  );
-}
+
+    {filteredPatients.length === 0 && (
+      <Card>
+        <CardContent className="p-12 text-center">
+          <User className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+          <h3 className="text-lg font-medium text-foreground mb-2">Aucun patient trouvé</h3>
+          <p className="text-muted-foreground">Essayez de modifier vos critères de recherche</p>
+        </CardContent>
+      </Card>
+    )}
+  </div>
+
+  {/* Dialogue de confirmation de suppression */}
+  <AlertDialog open={!!patientToDelete} onOpenChange={(open) => !open && setPatientToDelete(null)}>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Confirmer la suppression</AlertDialogTitle>
+        <AlertDialogDescription className="space-y-4">
+          <p>Êtes-vous sûr de vouloir supprimer le patient <span className="font-semibold text-foreground">{patientToDelete?.name}</span> ?</p>
+          <div className="bg-destructive/10 border-l-4 border-destructive p-4 text-destructive-foreground">
+            <p className="font-medium">⚠️ Attention : Cette action est irréversible</p>
+            <p className="text-sm mt-1">Toutes les données associées à ce patient seront définitivement supprimées.</p>
+          </div>
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel onClick={handleCancelDelete} disabled={isDeleting}>
+          Annuler
+        </AlertDialogCancel>
+        <AlertDialogAction 
+          onClick={handleConfirmDelete} 
+          className="bg-destructive hover:bg-destructive/90"
+          disabled={isDeleting}
+        >
+          {isDeleting ? (
+            <>
+              <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Suppression...
+            </>
+          ) : (
+            'Confirmer la suppression'
+          )}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+);
