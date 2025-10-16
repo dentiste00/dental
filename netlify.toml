@@ -1,10 +1,16 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF"
 
 [build.environment]
   NODE_VERSION = "20"
   NPM_FLAGS = "--legacy-peer-deps"
+  NETLIFY_NEXT_PLUGIN_SKIP = "true"
+
+# Désactiver explicitement tous les plugins Next.js
+[build.processing]
+  skip_processing = false
 
 [[redirects]]
   from = "/*"
