@@ -1,15 +1,32 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  functions = ".netlify/functions"
 
 [build.environment]
   NODE_VERSION = "20"
   NPM_FLAGS = "--legacy-peer-deps"
 
+# Désactiver le plugin Next.js
+[plugins]
+  package = "@netlify/plugin-nextjs"
+  enabled = false
+
+# Redirections pour le SPA
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
+
+# En-têtes de sécurité
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    X-XSS-Protection = "1; mode=block"
 
 [dev]
   command = "npm run dev"
