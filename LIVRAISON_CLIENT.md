@@ -3,7 +3,7 @@
 ## 📋 **Informations du Projet**
 
 ### **🌐 URLs de Production**
-- **Application Web** : [À remplir après déploiement Netlify]
+- **Application Web** : https://dentalpr.netlify.app/        
 - **API Backend** : https://dentalpro-8ctq.onrender.com
 - **Repository GitHub** : https://github.com/ItsJustmE00/DentalPro
 
@@ -11,7 +11,7 @@
 - **Frontend** : React + TypeScript + Vite
 - **Backend** : Node.js + Express + Prisma
 - **Base de données** : PostgreSQL (Neon)
-- **Hébergement** : Netlify (Frontend) + Render (Backend)
+- **Hébergement** : Vercel (Frontend) + Render (Backend)
 
 ---
 
@@ -106,9 +106,9 @@ node scripts/clear-database.js
 ## 📝 **Notes Importantes**
 
 ### **⚠️ Limitations Gratuites**
+- **Vercel** : Toujours actif, 100GB bande passante/mois
 - **Render** : Sleep après 15min d'inactivité (résolu par keep-alive)
 - **Neon** : 0.5GB de données (largement suffisant)
-- **Netlify** : 100GB bande passante/mois
 
 ### **🔒 Sécurité**
 - ✅ HTTPS partout
