@@ -35,9 +35,33 @@ export const useDeleteTreatment = () => {
     mutationFn: async (treatmentId: string) => {
       // Vérifier si c'est un traitement global (créé côté client pour l'affichage)
       if (treatmentId.startsWith('global-')) {
-        // Les traitements globaux ne sont pas supprimés côté serveur directement
-        // Ils seront supprimés côté client via l'invalidation du cache
-        return Promise.resolve();
+        // Pour les traitements globaux, on doit supprimer tous les traitements individuels du même type
+        // Extraire le nom du traitement du format "global-NomTraitement-id"
+        const parts = treatmentId.split('-');
+        if (parts.length >= 3) {
+          const treatmentType = parts.slice(1, -1).join(' '); // Reconstituer le nom du traitement
+
+          // Récupérer les traitements du patient actuel (on peut le récupérer depuis le cache ou l'URL)
+          // Pour l'instant, on utilise une approche simple en récupérant le contexte depuis React Query
+          const currentQuery = queryClient.getQueryData(['treatments']) as any[];
+          if (currentQuery && Array.isArray(currentQuery)) {
+            const treatmentsToDelete = currentQuery.filter(t =>
+              t.treatment_type === treatmentType ||
+              (treatmentType === 'Blanchiment par gouttières' && t.treatment_type === 'Blanchiment par gouttières') ||
+              (treatmentType === 'Bridge zircone' && t.treatment_type === 'Bridge zircone') ||
+              (treatmentType === 'Bridge' && t.treatment_type === 'Bridge')
+            );
+
+            // Supprimer tous les traitements correspondants
+            await Promise.all(
+              treatmentsToDelete.map(treatment =>
+                fetchJson(`/api/treatments/${treatment.id}`, { method: 'DELETE' })
+              )
+            );
+
+            return Promise.resolve();
+          }
+        }
       }
 
       await fetchJson(`/api/treatments/${treatmentId}`, {
