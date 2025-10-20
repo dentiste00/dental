@@ -28,7 +28,7 @@ const useExplicit = explicit && explicit.length > 0 && (!isLocalUrl(explicit) ||
 
 export const API_BASE = useExplicit
   ? explicit!
-  : (isLocalHost ? 'http://localhost:4000' : '');
+  : (isLocalHost ? 'http://localhost:4000' : 'https://dentalpro-8ctq.onrender.com');
 
 if (env.DEV) {
   // Aide debug: savoir vers quelle base l'app pointe
