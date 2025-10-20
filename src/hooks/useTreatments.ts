@@ -35,7 +35,7 @@ export const useDeleteTreatment = () => {
     mutationFn: async (treatmentId: string) => {
       // Vérifier si c'est un traitement global (créé côté client pour l'affichage)
       if (treatmentId.startsWith('global-')) {
-        // Les traitements globaux ne sont pas supprimés côté serveur
+        // Les traitements globaux ne sont pas supprimés côté serveur directement
         // Ils seront supprimés côté client via l'invalidation du cache
         return Promise.resolve();
       }
