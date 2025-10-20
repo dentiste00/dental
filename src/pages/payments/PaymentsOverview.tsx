@@ -147,9 +147,9 @@ export function PaymentsOverview() {
             {getDateRangeText(timeRange)} • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center">
           <Select value={timeRange} onValueChange={handleTimeRangeChange}>
-            <SelectTrigger className="w-[180px]">
+            <SelectTrigger className="w-[200px]">
               <Calendar className="mr-2 h-4 w-4 text-muted-foreground" />
               <SelectValue placeholder="Sélectionner une période" />
             </SelectTrigger>
@@ -162,10 +162,6 @@ export function PaymentsOverview() {
               <SelectItem value="all">Toutes les périodes</SelectItem>
             </SelectContent>
           </Select>
-          <Button onClick={() => navigate('/payments/transactions/new')}>
-            <Plus className="mr-2 h-4 w-4" />
-            Nouveau
-          </Button>
         </div>
       </div>
 
