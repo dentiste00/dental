@@ -122,7 +122,7 @@ export function PatientProfile() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const deleteTreatment = useDeleteTreatment(id);
+  const deleteTreatment = useDeleteTreatment();
 
   // États principaux
   const [loading, setLoading] = useState(true);
@@ -316,18 +316,42 @@ export function PatientProfile() {
 
   const handleDeleteTreatment = async (treatmentId: string) => {
     try {
-      // Vérifier si c'est un traitement global (créé côté client)
+      // Vérifier si c'est un traitement global (ligne agrégée côté client)
       const isGlobalTreatment = treatmentId.startsWith('global-');
 
-      // Utiliser le hook React Query pour supprimer et invalider automatiquement le cache
-      await deleteTreatment.mutateAsync(treatmentId);
+      if (isGlobalTreatment) {
+        // Extraire le type de traitement depuis l'id: global-<treatmentType>-<uuid>
+        const raw = treatmentId.replace(/^global-/, '');
+        const parts = raw.split('-');
+        // UUID v4 comporte 5 segments séparés par '-'
+        const treatmentType = parts.slice(0, Math.max(0, parts.length - 5)).join('-');
 
-      // Mise à jour immédiate de l'état local pour un retour visuel instantané
-      if (!isGlobalTreatment) {
+        // Charger tous les traitements du patient et filtrer ceux du même type (même logique que l'agrégateur)
+        const rows = await fetchJson<any[]>(`/api/treatments?patientId=${id}`);
+        const match = (r: any) => {
+          if (treatmentType === 'Blanchiment par gouttières') return r.treatment_type === 'Blanchiment par gouttières';
+          if (treatmentType === 'Blanchiment') return r.treatment_type === 'Blanchiment';
+          if (treatmentType === 'Bridge zircone') return r.treatment_type === 'Bridge zircone';
+          if (treatmentType === 'Bridge') return r.treatment_type === 'Bridge';
+          return (r.treatment_type || '').includes(treatmentType);
+        };
+        const toDelete = (rows || []).filter(match);
+
+        // Supprimer en parallèle avec tolérance d'erreur
+        await Promise.allSettled(
+          toDelete.map((r: any) => fetchJson(`/api/treatments/${r.id}`, { method: 'DELETE' }))
+        );
+
+        // Mettre à jour l'état local en retirant les éléments supprimés
+        const removedIds = new Set(toDelete.map((r: any) => r.id));
+        setDentalTreatments(prev => prev.filter(t => !removedIds.has(t.id)));
+      } else {
+        // Suppression standard d'une ligne unitaire
+        await deleteTreatment.mutateAsync(treatmentId);
         setDentalTreatments(dentalTreatments.filter(t => t.id !== treatmentId));
       }
 
-      // Rafraîchir la liste depuis l'API pour garantir la synchronisation
+      // Rafraîchir la liste depuis l'API pour garantir la synchronisation (et recalcul de l'agrégation)
       await fetchDentalTreatments();
       await fetchMetrics();
 

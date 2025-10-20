@@ -27,47 +27,19 @@ export const useTreatments = (patientId?: string) => {
   });
 };
 
-// Hook pour supprimer un traitement avec contexte patient
-export const useDeleteTreatment = (patientId?: string) => {
+// Hook pour supprimer un traitement
+export const useDeleteTreatment = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (treatmentId: string) => {
       // Vérifier si c'est un traitement global (créé côté client pour l'affichage)
       if (treatmentId.startsWith('global-')) {
-        // Pour les traitements globaux, on doit supprimer tous les traitements individuels du même type
-        // Extraire le nom du traitement du format "global-NomTraitement-id"
-        const parts = treatmentId.split('-');
-        if (parts.length >= 3) {
-          const treatmentType = parts.slice(1, -1).join(' '); // Reconstituer le nom du traitement
-
-          // Récupérer les traitements du patient actuel
-          if (patientId) {
-            const treatmentsResponse = await fetchJson<any[]>(`/api/treatments?patientId=${patientId}`);
-            const treatmentsToDelete = treatmentsResponse.filter(t =>
-              t.treatment_type === treatmentType ||
-              (treatmentType === 'Blanchiment par gouttières' && t.treatment_type === 'Blanchiment par gouttières') ||
-              (treatmentType === 'Bridge zircone' && t.treatment_type === 'Bridge zircone') ||
-              (treatmentType === 'Bridge' && t.treatment_type === 'Bridge')
-            );
-
-            // Supprimer tous les traitements correspondants
-            await Promise.all(
-              treatmentsToDelete.map(treatment =>
-                fetchJson(`/api/treatments/${treatment.id}`, { method: 'DELETE' })
-              )
-            );
-
-            return Promise.resolve();
-          } else {
-            throw new Error('Patient ID requis pour supprimer un traitement global');
-          }
-        } else {
-          throw new Error('Format d\'ID de traitement global invalide');
-        }
+        // Les traitements globaux ne sont pas supprimés côté serveur directement
+        // Ils seront supprimés côté client via l'invalidation du cache
+        return Promise.resolve();
       }
 
-      // Pour les traitements individuels normaux
       await fetchJson(`/api/treatments/${treatmentId}`, {
         method: 'DELETE'
       });
@@ -75,11 +47,9 @@ export const useDeleteTreatment = (patientId?: string) => {
     onSuccess: (_, treatmentId) => {
       // Invalider tous les caches liés aux traitements
       queryClient.invalidateQueries({ queryKey: ['treatments'] });
-      queryClient.invalidateQueries({ queryKey: ['treatments', patientId] });
       // Invalider le cache des patients pour mettre à jour les compteurs
       queryClient.invalidateQueries({ queryKey: ['patients'] });
       queryClient.invalidateQueries({ queryKey: ['patient'] });
-      queryClient.invalidateQueries({ queryKey: ['patient', patientId] });
       // Invalider le cache du dashboard
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
       queryClient.invalidateQueries({ queryKey: ['recentActivities'] });
