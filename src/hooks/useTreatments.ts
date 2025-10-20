@@ -27,8 +27,8 @@ export const useTreatments = (patientId?: string) => {
   });
 };
 
-// Hook pour supprimer un traitement
-export const useDeleteTreatment = () => {
+// Hook pour supprimer un traitement avec contexte patient
+export const useDeleteTreatment = (patientId?: string) => {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -41,11 +41,10 @@ export const useDeleteTreatment = () => {
         if (parts.length >= 3) {
           const treatmentType = parts.slice(1, -1).join(' '); // Reconstituer le nom du traitement
 
-          // Récupérer les traitements du patient actuel (on peut le récupérer depuis le cache ou l'URL)
-          // Pour l'instant, on utilise une approche simple en récupérant le contexte depuis React Query
-          const currentQuery = queryClient.getQueryData(['treatments']) as any[];
-          if (currentQuery && Array.isArray(currentQuery)) {
-            const treatmentsToDelete = currentQuery.filter(t =>
+          // Récupérer les traitements du patient actuel
+          if (patientId) {
+            const treatmentsResponse = await fetchJson<any[]>(`/api/treatments?patientId=${patientId}`);
+            const treatmentsToDelete = treatmentsResponse.filter(t =>
               t.treatment_type === treatmentType ||
               (treatmentType === 'Blanchiment par gouttières' && t.treatment_type === 'Blanchiment par gouttières') ||
               (treatmentType === 'Bridge zircone' && t.treatment_type === 'Bridge zircone') ||
@@ -60,10 +59,15 @@ export const useDeleteTreatment = () => {
             );
 
             return Promise.resolve();
+          } else {
+            throw new Error('Patient ID requis pour supprimer un traitement global');
           }
+        } else {
+          throw new Error('Format d\'ID de traitement global invalide');
         }
       }
 
+      // Pour les traitements individuels normaux
       await fetchJson(`/api/treatments/${treatmentId}`, {
         method: 'DELETE'
       });
@@ -71,9 +75,11 @@ export const useDeleteTreatment = () => {
     onSuccess: (_, treatmentId) => {
       // Invalider tous les caches liés aux traitements
       queryClient.invalidateQueries({ queryKey: ['treatments'] });
+      queryClient.invalidateQueries({ queryKey: ['treatments', patientId] });
       // Invalider le cache des patients pour mettre à jour les compteurs
       queryClient.invalidateQueries({ queryKey: ['patients'] });
       queryClient.invalidateQueries({ queryKey: ['patient'] });
+      queryClient.invalidateQueries({ queryKey: ['patient', patientId] });
       // Invalider le cache du dashboard
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
       queryClient.invalidateQueries({ queryKey: ['recentActivities'] });

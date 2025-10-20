@@ -122,7 +122,7 @@ export function PatientProfile() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const deleteTreatment = useDeleteTreatment();
+  const deleteTreatment = useDeleteTreatment(id);
 
   // États principaux
   const [loading, setLoading] = useState(true);
