@@ -40,9 +40,7 @@ export const useDeleteTreatment = () => {
     onSuccess: (_, treatmentId) => {
       // Invalider tous les caches liés aux traitements
       queryClient.invalidateQueries({ queryKey: ['treatments'] });
-      // Invalider le cache des patients pour mettre à jour les compteurs
       queryClient.invalidateQueries({ queryKey: ['patients'] });
-      queryClient.invalidateQueries({ queryKey: ['patient'] });
       // Invalider le cache du dashboard
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
       queryClient.invalidateQueries({ queryKey: ['recentActivities'] });
@@ -68,7 +66,6 @@ export const useAddTreatment = () => {
       queryClient.invalidateQueries({ queryKey: ['treatments', variables.patient_id] });
       queryClient.invalidateQueries({ queryKey: ['treatments'] });
       // Invalider le cache du patient
-      queryClient.invalidateQueries({ queryKey: ['patient', variables.patient_id] });
       queryClient.invalidateQueries({ queryKey: ['patients'] });
       // Invalider le cache du dashboard
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
@@ -95,7 +92,7 @@ export const useUpdateTreatment = () => {
       queryClient.invalidateQueries({ queryKey: ['treatments', result.patient_id] });
       queryClient.invalidateQueries({ queryKey: ['treatments'] });
       // Invalider le cache du patient
-      queryClient.invalidateQueries({ queryKey: ['patient', result.patient_id] });
+      queryClient.invalidateQueries({ queryKey: ['patients'] });
     },
   });
 };
