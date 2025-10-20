@@ -23,27 +23,7 @@ import { MedicalCertificateV2 } from "./pages/stationery/certificate/MedicalCert
 import { PrescriptionV1 } from "./pages/stationery/prescription/PrescriptionV1";
 import NotFound from "./pages/NotFound";
 
-// Configuration optimisée pour la synchronisation en temps réel
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5, // 5 minutes
-      gcTime: 1000 * 60 * 30, // 30 minutes (anciennement cacheTime)
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-      retry: (failureCount, error: any) => {
-        // Ne pas retry les erreurs 4xx (sauf 429)
-        if (error?.status >= 400 && error?.status < 500 && error?.status !== 429) {
-          return false;
-        }
-        return failureCount < 3;
-      },
-    },
-    mutations: {
-      retry: 1,
-    },
-  },
-});
+const queryClient = new QueryClient();
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
