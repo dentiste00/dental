@@ -322,8 +322,8 @@ export function PatientProfile() {
       // Utiliser le hook React Query pour supprimer et invalider automatiquement le cache
       await deleteTreatment.mutateAsync(treatmentId);
 
-      // Ne pas mettre à jour l'état local manuellement - laisser React Query gérer la mise à jour du cache
-      // L'invalidation du cache va automatiquement recharger les données depuis le serveur
+      // Recharger les données depuis le serveur pour mettre à jour l'état local
+      await fetchDentalTreatments();
 
       toast({
         title: 'Traitement supprimé',
