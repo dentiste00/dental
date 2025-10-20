@@ -316,12 +316,18 @@ export function PatientProfile() {
 
   const handleDeleteTreatment = async (treatmentId: string) => {
     try {
+      // Vérifier si c'est un traitement global (créé côté client)
+      const isGlobalTreatment = treatmentId.startsWith('global-');
+
       // Utiliser le hook React Query pour supprimer et invalider automatiquement le cache
       await deleteTreatment.mutateAsync(treatmentId);
-      
+
       // Mise à jour immédiate de l'état local pour un retour visuel instantané
-      setDentalTreatments(dentalTreatments.filter(t => t.id !== treatmentId));
-      
+      // Ne pas mettre à jour l'état local pour les traitements globaux car ils seront supprimés du cache
+      if (!isGlobalTreatment) {
+        setDentalTreatments(dentalTreatments.filter(t => t.id !== treatmentId));
+      }
+
       toast({
         title: 'Traitement supprimé',
         description: 'Le traitement a été supprimé avec succès',
