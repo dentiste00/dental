@@ -139,15 +139,42 @@ router.put('/:id', async (req, res) => {
 // DELETE /api/patients/:id (hard delete; consider soft delete later)
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
-  // 1) Try to remove all S3 objects for this patient (best-effort)
+  
   try {
-    // Our upload keys are shaped like `${patientId}/timestamp_filename.ext`
-    await deleteAllS3ObjectsWithPrefix(`${id}/`);
-  } catch (e) {
-    console.warn('[patients] Failed to purge S3 objects for patient', id, e);
-  }
+    // 1) Try to remove all S3 objects for this patient (best-effort)
+    try {
+      // Our upload keys are shaped like `${patientId}/timestamp_filename.ext`
+      await deleteAllS3ObjectsWithPrefix(`${id}/`);
+    } catch (e) {
+      console.warn('[patients] Failed to purge S3 objects for patient', id, e);
+    }
 
-  // 2) Delete the patient row. Prisma relations use onDelete: Cascade to remove dependents
-  await prisma.patients.delete({ where: { id } });
-  res.status(204).end();
+    // 2) Delete the patient row. Prisma relations use onDelete: Cascade to remove dependents
+    await prisma.patients.delete({ where: { id } });
+    res.status(204).end();
+  } catch (error: any) {
+    // Si le patient n'existe pas (erreur P2025), retourner 204 quand même (idempotence)
+    if (error.code === 'P2025') {
+      console.log(`[patients] Patient ${id} already deleted or not found`);
+      res.status(204).end();
+    } else {
+      console.error('[patients] Delete failed:', {
+        patientId: id,
+        errorCode: error.code,
+        errorMessage: error.message,
+        error: error
+      });
+      
+      // Retourner un message d'erreur détaillé
+      const errorMessage = error.code === 'P2003' 
+        ? 'Impossible de supprimer le patient: des enregistrements liés existent encore'
+        : error.message || 'Erreur lors de la suppression du patient';
+      
+      res.status(500).json({ 
+        error: errorMessage,
+        code: error.code,
+        details: process.env.NODE_ENV === 'development' ? error.message : undefined
+      });
+    }
+  }
 });

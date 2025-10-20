@@ -50,6 +50,17 @@ router.delete('/:id', async (req, res) => {
     // Log but continue to remove DB row
     console.warn('[documents] S3 delete failed:', e);
   }
-  await prisma.documents.delete({ where: { id } });
-  res.status(204).end();
+  
+  try {
+    await prisma.documents.delete({ where: { id } });
+    res.status(204).end();
+  } catch (error: any) {
+    // Si le document n'existe pas (erreur P2025), retourner 204 quand même (idempotence)
+    if (error.code === 'P2025') {
+      res.status(204).end();
+    } else {
+      console.error('Erreur lors de la suppression du document:', error);
+      res.status(500).json({ error: 'Erreur lors de la suppression du document' });
+    }
+  }
 });

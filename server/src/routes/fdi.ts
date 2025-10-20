@@ -71,7 +71,12 @@ router.delete('/:id', async (req, res) => {
     await prisma.fdi_diagnoses.delete({ where: { id } });
     res.status(204).end();
   } catch (err: any) {
-    console.error('[fdi] delete failed:', err);
-    res.status(500).json({ error: 'FDI delete failed', details: err?.message });
+    // Si le diagnostic n'existe pas (erreur P2025), retourner 204 quand même (idempotence)
+    if (err.code === 'P2025') {
+      res.status(204).end();
+    } else {
+      console.error('[fdi] delete failed:', err);
+      res.status(500).json({ error: 'FDI delete failed', details: err?.message });
+    }
   }
 });

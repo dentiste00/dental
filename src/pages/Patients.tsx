@@ -319,7 +319,7 @@ export function Patients() {
             </div>
             <DialogDescription className="pt-4">
               Êtes-vous sûr de vouloir supprimer définitivement <span className="font-semibold text-foreground">{patientToDelete?.name}</span> ?
-              <p className="mt-2 text-destructive">Cette action est irréversible et supprimera toutes les données associées à ce patient.</p>
+              <span className="mt-2 text-destructive block">Cette action est irréversible et supprimera toutes les données associées à ce patient.</span>
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-4">

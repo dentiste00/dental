@@ -75,17 +75,40 @@ export const useDeletePatient = () => {
   
   return useMutation({
     mutationFn: async (patientId: string) => {
-      await fetchJson(`/api/patients/${patientId}`, {
-        method: 'DELETE'
+      const response = await fetch(`/api/patients/${patientId}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
       });
+      
+      // Gérer le cas où la réponse est vide (204 No Content)
+      if (response.status === 204) {
+        return null;
+      }
+      
+      // Si la réponse n'est pas vide, essayer de la parser en JSON
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: `Erreur ${response.status}: ${response.statusText}`
+        }));
+        throw new Error(errorData.error || 'Échec de la suppression du patient');
+      }
+      
+      return response.json().catch(() => null);
     },
     onSuccess: () => {
+      // Invalider les requêtes pour rafraîchir les données
       queryClient.invalidateQueries({ queryKey: ['patients'] });
-      // Invalidation du cache du tableau de bord pour synchroniser toutes les vues
       queryClient.invalidateQueries({ queryKey: ['todayTasks'] });
       queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
       queryClient.invalidateQueries({ queryKey: ['recentActivities'] });
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    },
+    onError: (error: any) => {
+      console.error('[useDeletePatient] Échec de la suppression:', error);
+      // Vous pouvez ajouter ici une notification à l'utilisateur
+      // par exemple avec toast.error(error.message)
     },
   });
 };

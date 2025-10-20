@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { useDeleteTreatment } from "@/hooks/useTreatments";
 import { FdiTreatment } from "@/components/fdi/FdiTreatment";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PatientPayments } from "@/components/patient/PatientPayments";
@@ -121,6 +122,7 @@ export function PatientProfile() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const deleteTreatment = useDeleteTreatment();
 
   // États principaux
   const [loading, setLoading] = useState(true);
@@ -312,11 +314,14 @@ export function PatientProfile() {
     flushPendingTreatments();
   }, [id]);
 
-  const handleDeleteTreatment = async (id: string) => {
+  const handleDeleteTreatment = async (treatmentId: string) => {
     try {
-      await fetchJson(`/api/treatments/${id}`, { method: 'DELETE' });
+      // Utiliser le hook React Query pour supprimer et invalider automatiquement le cache
+      await deleteTreatment.mutateAsync(treatmentId);
       
-      setDentalTreatments(dentalTreatments.filter(t => t.id !== id));
+      // Mise à jour immédiate de l'état local pour un retour visuel instantané
+      setDentalTreatments(dentalTreatments.filter(t => t.id !== treatmentId));
+      
       toast({
         title: 'Traitement supprimé',
         description: 'Le traitement a été supprimé avec succès',
@@ -461,6 +466,11 @@ export function PatientProfile() {
         } catch (e) {
           console.warn('Persistance du libellé/ligne globale échouée. Affichage local uniquement.', e);
         }
+        // Invalider le cache pour synchroniser toutes les vues
+        queryClient.invalidateQueries({ queryKey: ['treatments', id] });
+        queryClient.invalidateQueries({ queryKey: ['patient', id] });
+        queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+        
         toast({ title: 'Traitement global défini', description: 'Le traitement pour toutes les dents a été enregistré.' });
         setShowAddTreatment(false);
         setEditingTreatment(null);
@@ -500,6 +510,11 @@ export function PatientProfile() {
           t.id === editingTreatment.id ? { ...t, ...treatmentData } : t
         ));
         
+        // Invalider le cache pour synchroniser toutes les vues
+        queryClient.invalidateQueries({ queryKey: ['treatments', id] });
+        queryClient.invalidateQueries({ queryKey: ['patient', id] });
+        queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+        
         toast({
           title: 'Traitement mis à jour',
           description: 'Le traitement a été mis à jour avec succès',
@@ -519,6 +534,11 @@ export function PatientProfile() {
           price: r.price != null ? Number(r.price) : null,
         }));
         setDentalTreatments([...dentalTreatments, ...mapped]);
+        
+        // Invalider le cache pour synchroniser toutes les vues
+        queryClient.invalidateQueries({ queryKey: ['treatments', id] });
+        queryClient.invalidateQueries({ queryKey: ['patient', id] });
+        queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
         
         toast({
           title: 'Traitements ajoutés',
@@ -965,6 +985,12 @@ export function PatientProfile() {
 
   // Fonction utilitaire pour rafraîchir les traitements et métriques
   const refreshTreatmentsAndMetrics = async () => {
+    // Invalider le cache pour synchroniser toutes les vues
+    queryClient.invalidateQueries({ queryKey: ['treatments', id] });
+    queryClient.invalidateQueries({ queryKey: ['patient', id] });
+    queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    queryClient.invalidateQueries({ queryKey: ['fdi', id] });
+    
     await fetchDentalTreatments();
     await fetchMetrics();
   };
@@ -995,6 +1021,11 @@ export function PatientProfile() {
         title: "Paiement mis à jour", 
         description: `Le paiement pour le traitement dent ${editingTreatment.tooth_number} a été mis à jour.` 
       });
+      
+      // Invalider le cache pour synchroniser toutes les vues
+      queryClient.invalidateQueries({ queryKey: ['treatments', id] });
+      queryClient.invalidateQueries({ queryKey: ['patient', id] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
       
       setOpenEditTreatmentPayment(false);
       setEditingTreatment(null);

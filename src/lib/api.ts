@@ -28,7 +28,7 @@ const useExplicit = explicit && explicit.length > 0 && (!isLocalUrl(explicit) ||
 
 export const API_BASE = useExplicit
   ? explicit!
-  : (isLocalHost ? 'https://dentalpro-8ctq.onrender.com' : '');
+  : (isLocalHost ? 'http://localhost:4000' : '');
 
 if (env.DEV) {
   // Aide debug: savoir vers quelle base l'app pointe
@@ -48,5 +48,17 @@ export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T>
     try { const j = JSON.parse(msg); msg = j.error || msg; } catch {}
     throw new Error(msg || `HTTP ${res.status}`);
   }
+  // 204 No Content: ne pas tenter de parser le JSON
+  if (res.status === 204) {
+    return undefined as unknown as T;
+  }
+
+  // Si la réponse n'a pas de corps JSON, renvoyer undefined
+  const contentLength = res.headers.get('content-length');
+  const contentType = res.headers.get('content-type') || '';
+  if (contentLength === '0' || contentType.indexOf('application/json') === -1) {
+    return undefined as unknown as T;
+  }
+
   return res.json() as Promise<T>;
 }
