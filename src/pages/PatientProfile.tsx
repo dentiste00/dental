@@ -1661,10 +1661,9 @@ export function PatientProfile() {
           <Card>
             <CardHeader>
               <CardTitle>Suivi des traitements</CardTitle>
-              <CardDescription>Consultez l'historique des traitements</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {aggregatedTreatments.length === 0 ? (
                   <p className="text-muted-foreground">Aucun traitement enregistré pour ce patient.</p>
                 ) : (
@@ -1675,18 +1674,9 @@ export function PatientProfile() {
                           {t.treatment_type}
                           {t.tooth_number === 0 ? " • Traitement global" : t.tooth_number ? ` • Dent ${t.tooth_number}` : ""}
                         </p>
-                        <p className="text-sm text-muted-foreground flex items-center gap-2">
-                          <span>Dent {t.tooth_number} • {t.treatment_type}</span>
-                          {t.treatment_date && (
-                            <>
-                              <span>•</span>
-                              <span>{new Date(t.treatment_date).toLocaleDateString('fr-FR')}</span>
-                            </>
-                          )}
-                          <span>•</span>
-                          <span className="text-green-600">
-                            Soldé
-                          </span>
+                        <p className="text-sm text-muted-foreground">
+                          {t.treatment_date ? new Date(t.treatment_date).toLocaleDateString('fr-FR') : "Date non renseignée"}
+                          {t.notes ? ` • ${t.notes}` : ""}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1699,6 +1689,159 @@ export function PatientProfile() {
             </CardContent>
           </Card>
 
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Informations médicales</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div>
+                  <Label className="text-muted-foreground">Groupe sanguin</Label>
+                  <p className="font-medium">{patientData.blood_type || "N/A"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Allergies</Label>
+                  <p className="font-medium">{patientData.allergies || "Aucune"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Antécédents médicaux</Label>
+                  <p className="font-medium">{patientData.medical_history || "Aucun"}</p>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Contact d'urgence</Label>
+                  <p className="font-medium">
+                    {patientData.emergency_contact 
+                      ? `${patientData.emergency_contact} - ${patientData.emergency_phone || "N/A"}`
+                      : "Non renseigné"
+                    }
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Assurance</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {patientData.insurance && patientData.insurance.length > 0 ? (
+                  patientData.insurance.map((ins, index) => (
+                    <div key={index} className="space-y-3 pb-3 border-b last:border-0">
+                      <div>
+                        <Label className="text-muted-foreground">Compagnie</Label>
+                        <p className="font-medium">{ins.provider}</p>
+                      </div>
+                      {ins.coverage_percentage && (
+                        <div>
+                          <Label className="text-muted-foreground">Couverture</Label>
+                          <p className="font-medium">{ins.coverage_percentage}%</p>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-muted-foreground">Aucune assurance enregistrée</p>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Notes médicales</CardTitle>
+              <CardDescription>Ajouter une nouvelle note</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleAddNote} className="space-y-4">
+                <Textarea placeholder="Saisir une note médicale..." rows={4} />
+                <Button type="submit">Ajouter la note</Button>
+              </form>
+            </CardContent>
+          </Card>
+
+        </TabsContent>
+
+        {/* Onglet Traitements & Facturation */}
+        <TabsContent value="dental" className="space-y-4">
+          <div className="space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-lg font-medium">Plan de traitement</h3>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEditingTreatment(null);
+                    setShowAddTreatment(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4 mr-2" />
+                  Ajouter un traitement
+                </Button>
+                <Button 
+                  type="button"
+                  variant={isMultiSelect ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => {
+                    setIsMultiSelect(!isMultiSelect);
+                    if (!isMultiSelect) {
+                      setSelectedTeeth([]);
+                    }
+                  }}
+                >
+                  {isMultiSelect ? 'Désactiver la sélection multiple' : 'Sélection multiple'}
+                </Button>
+                {isMultiSelect && selectedTeeth.length > 0 && (
+                  <Button 
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelectedTeeth([])}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    Tout effacer
+                  </Button>
+                )}
+              </div>
+            </div>
+            {isMultiSelect && (
+              <div className="bg-blue-50 p-3 rounded-md text-sm text-blue-700">
+                <p>Mode sélection multiple activé - Cliquez sur les dents pour les sélectionner</p>
+                {selectedTeeth.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <span className="font-medium">Dents sélectionnées :</span>
+                    <div className="flex flex-wrap gap-1">
+                      {[...selectedTeeth].sort((a, b) => a - b).map(tooth => (
+                        <span key={tooth} className="px-2 py-1 bg-white rounded-full text-sm border border-blue-200">
+                          {tooth}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <DentalChartWithTable 
+              treatments={dentalTreatments.map(t => ({
+                ...t,
+                amount_paid: t.status === 'paid' ? (t.price || 0) : 0,
+                status: t.status || 'pending',
+                treatment_date: t.treatment_date || new Date().toISOString()
+              }))} 
+              globalLabel={globalTreatmentLabel || undefined}
+              disableInteractions={applyAllTeeth}
+              onToothClick={(tooth) => {
+                // Synchroniser la sélection de dents avec le formulaire
+                if (!isMultiSelect) {
+                  setSelectedTeeth([tooth]);
+                } else {
+                  setSelectedTeeth([...selectedTeeth, tooth]);
+                }
+              }}
+              selectedTeeth={selectedTeeth}
+            />
+          </div>
+          
           <Card>
             <CardHeader>
               <div className="flex justify-between items-center">
@@ -1732,7 +1875,11 @@ export function PatientProfile() {
             <CardContent>
               {aggregatedTreatments.length === 0 ? (
                 <div className="text-center py-8">
-                  <p className="text-muted-foreground">Aucun traitement enregistré pour ce patient.</p>
+                  <p className="text-muted-foreground mb-4">Aucun traitement enregistré pour ce patient.</p>
+                  <Button onClick={() => setShowAddTreatment(true)}>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Ajouter un traitement
+                  </Button>
                 </div>
               ) : (
                 <div className="border rounded-md">
