@@ -31,6 +31,20 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
 
   const teeth = patientType === 'adult' ? ADULT_TEETH : CHILD_TEETH;
 
+  // Helpers to order teeth inside each quadrant to match DentalPlan layout
+  const orderQuadrant = (list: string[], prefixes: string[], ascending: boolean) => {
+    const filtered = list.filter(t => prefixes.some(p => t.startsWith(p)));
+    // map to {n: number, s: string} to sort on numeric value
+    const withNum = filtered.map(s => ({ s, n: parseInt(s, 10) }));
+    // For FDI, last digit drives the intra-quadrant order (1..8)
+    withNum.sort((a, b) => {
+      const da = a.n % 10;
+      const db = b.n % 10;
+      return ascending ? da - db : db - da;
+    });
+    return withNum.map(x => x.s);
+  };
+
   // Charger les diagnostics au montage du composant (via API backend)
   useEffect(() => {
     const loadDiagnoses = async () => {
@@ -548,7 +562,7 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
                   </div>
                   <div className="p-1">
                     <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('1') || t.startsWith('5'))}
+                      teeth={orderQuadrant(teeth, ['1','5'], false)}
                       selectedTeeth={selectedTeeth}
                       onToothSelect={handleToothSelect}
                       quadrantLabel=""
@@ -574,7 +588,7 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
                   </div>
                   <div className="p-1">
                     <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('2') || t.startsWith('6'))}
+                      teeth={orderQuadrant(teeth, ['2','6'], true)}
                       selectedTeeth={selectedTeeth}
                       onToothSelect={handleToothSelect}
                       quadrantLabel=""
@@ -590,33 +604,7 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
 
               {/* Ligne des quadrants inférieurs */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Quadrant inférieur gauche */}
-                <div className="bg-gradient-to-tr from-purple-50 to-white border-2 border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
-                  <div className="border-b border-purple-100 pb-3 mb-4">
-                    <h3 className="text-base font-semibold text-purple-800 flex items-center gap-2">
-                      <span className="w-3 h-3 bg-purple-500 rounded-full"></span>
-                      Quadrant inférieur gauche
-                    </h3>
-                    <div className="text-xs text-purple-600 mt-1">
-                      {teeth.filter(t => t.startsWith('3') || t.startsWith('7')).length} dents
-                    </div>
-                  </div>
-                  <div className="p-1">
-                    <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('3') || t.startsWith('7'))}
-                      selectedTeeth={selectedTeeth}
-                      onToothSelect={handleToothSelect}
-                      quadrantLabel=""
-                      isTop={false}
-                      layout="line"
-                      diagnoses={diagnoses}
-                      absentTeeth={absentTeeth}
-                      hideBadges={true}
-                    />
-                  </div>
-                </div>
-
-                {/* Quadrant inférieur droit */}
+                {/* Gauche: afficher le quadrant inférieur droit (48 → 41) */}
                 <div className="bg-gradient-to-tl from-orange-50 to-white border-2 border-orange-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
                   <div className="border-b border-orange-100 pb-3 mb-4">
                     <h3 className="text-base font-semibold text-orange-800 flex items-center gap-2">
@@ -629,7 +617,33 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
                   </div>
                   <div className="p-1">
                     <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('4') || t.startsWith('8'))}
+                      teeth={orderQuadrant(teeth, ['4','8'], false)}
+                      selectedTeeth={selectedTeeth}
+                      onToothSelect={handleToothSelect}
+                      quadrantLabel=""
+                      isTop={false}
+                      layout="line"
+                      diagnoses={diagnoses}
+                      absentTeeth={absentTeeth}
+                      hideBadges={true}
+                    />
+                  </div>
+                </div>
+
+                {/* Droite: afficher le quadrant inférieur gauche (31 → 38) */}
+                <div className="bg-gradient-to-tr from-purple-50 to-white border-2 border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
+                  <div className="border-b border-purple-100 pb-3 mb-4">
+                    <h3 className="text-base font-semibold text-purple-800 flex items-center gap-2">
+                      <span className="w-3 h-3 bg-purple-500 rounded-full"></span>
+                      Quadrant inférieur gauche
+                    </h3>
+                    <div className="text-xs text-purple-600 mt-1">
+                      {teeth.filter(t => t.startsWith('3') || t.startsWith('7')).length} dents
+                    </div>
+                  </div>
+                  <div className="p-1">
+                    <ToothChart
+                      teeth={orderQuadrant(teeth, ['3','7'], true)}
                       selectedTeeth={selectedTeeth}
                       onToothSelect={handleToothSelect}
                       quadrantLabel=""
@@ -753,33 +767,7 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
 
               {/* Ligne des quadrants inférieurs */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Quadrant inférieur gauche */}
-                <div className="bg-gradient-to-tr from-purple-50 to-white border-2 border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
-                  <div className="border-b border-purple-100 pb-3 mb-4">
-                    <h3 className="text-base font-semibold text-purple-800 flex items-center gap-2">
-                      <span className="w-3 h-3 bg-purple-500 rounded-full"></span>
-                      Quadrant inférieur gauche
-                    </h3>
-                    <div className="text-xs text-purple-600 mt-1">
-                      {teeth.filter(t => t.startsWith('7')).length} dents
-                    </div>
-                  </div>
-                  <div className="p-1">
-                    <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('7'))}
-                      selectedTeeth={selectedTeeth}
-                      onToothSelect={handleToothSelect}
-                      quadrantLabel=""
-                      isTop={false}
-                      layout="line"
-                      diagnoses={diagnoses}
-                      absentTeeth={absentTeeth}
-                      hideBadges={true}
-                    />
-                  </div>
-                </div>
-
-                {/* Quadrant inférieur droit */}
+                {/* Gauche: afficher le quadrant inférieur droit (85 → 81) */}
                 <div className="bg-gradient-to-tl from-orange-50 to-white border-2 border-orange-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
                   <div className="border-b border-orange-100 pb-3 mb-4">
                     <h3 className="text-base font-semibold text-orange-800 flex items-center gap-2">
@@ -792,7 +780,33 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
                   </div>
                   <div className="p-1">
                     <ToothChart
-                      teeth={teeth.filter(t => t.startsWith('8'))}
+                      teeth={orderQuadrant(teeth, ['8'], false)}
+                      selectedTeeth={selectedTeeth}
+                      onToothSelect={handleToothSelect}
+                      quadrantLabel=""
+                      isTop={false}
+                      layout="line"
+                      diagnoses={diagnoses}
+                      absentTeeth={absentTeeth}
+                      hideBadges={true}
+                    />
+                  </div>
+                </div>
+
+                {/* Droite: afficher le quadrant inférieur gauche (71 → 75) */}
+                <div className="bg-gradient-to-tr from-purple-50 to-white border-2 border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all duration-200">
+                  <div className="border-b border-purple-100 pb-3 mb-4">
+                    <h3 className="text-base font-semibold text-purple-800 flex items-center gap-2">
+                      <span className="w-3 h-3 bg-purple-500 rounded-full"></span>
+                      Quadrant inférieur gauche
+                    </h3>
+                    <div className="text-xs text-purple-600 mt-1">
+                      {teeth.filter(t => t.startsWith('7')).length} dents
+                    </div>
+                  </div>
+                  <div className="p-1">
+                    <ToothChart
+                      teeth={orderQuadrant(teeth, ['7'], true)}
                       selectedTeeth={selectedTeeth}
                       onToothSelect={handleToothSelect}
                       quadrantLabel=""
