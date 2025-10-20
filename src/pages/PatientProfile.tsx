@@ -142,6 +142,14 @@ export function PatientProfile() {
   const [globalTreatmentLabel, setGlobalTreatmentLabel] = useState<string | null>(null);
   const [applyAllTeeth, setApplyAllTeeth] = useState(false);
 
+  // Validation et résumé dynamiques pour le formulaire 'Ajouter un traitement'
+  const isFormValid = useMemo(() => {
+    const hasSelection = applyAllTeeth || selectedTeeth.length > 0;
+    const priceOk = Number.isFinite(priceValue) && priceValue >= 0;
+    const paidOk = Number.isFinite(amountPaid) && amountPaid >= 0 && amountPaid <= priceValue;
+    return hasSelection && priceOk && paidOk;
+  }, [applyAllTeeth, selectedTeeth.length, priceValue, amountPaid]);
+
   // Agrégation des traitements pour l'historique (comme dans DentalChartWithTable)
   const aggregatedTreatments = useMemo(() => {
     const globalTypes = [
@@ -2025,7 +2033,12 @@ export function PatientProfile() {
               </DialogDescription>
             </DialogHeader>
             
-            <form onSubmit={handleSubmitTreatment} className="space-y-4" id="treatment-form">
+            <form 
+              onSubmit={handleSubmitTreatment} 
+              className="space-y-4" 
+              id="treatment-form"
+              onKeyDown={(e) => { if ((e as React.KeyboardEvent<HTMLFormElement>).key === 'Escape') { e.preventDefault(); setShowAddTreatment(false); setEditingTreatment(null); } }}
+            >
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-4">
                   {/* Affichage des dents sélectionnées */}
@@ -2047,6 +2060,9 @@ export function PatientProfile() {
                         </div>
                       ) : (
                         <p className="text-sm text-gray-500">Aucune dent sélectionnée</p>
+                      )}
+                      {!applyAllTeeth && selectedTeeth.length === 0 && (
+                        <p className="mt-2 text-xs text-red-600">Sélectionnez au moins une dent ou activez un traitement global.</p>
                       )}
                       {/* Ajouter manuellement une dent pour la sélection multiple */}
                       <div className="mt-3 flex items-center gap-2">
@@ -2077,8 +2093,6 @@ export function PatientProfile() {
                           Ajouter une dent
                         </Button>
                       </div>
-                      {/* Bascule traitement global */}
-                      {/* Déplacée à côté du libellé 'Traitements pour toutes les dents' */}
                     </div>
                   </div>
 
@@ -2237,6 +2251,14 @@ export function PatientProfile() {
                       >
                         Payer tout
                       </Button>
+                      <div className="flex items-center gap-1">
+                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.25)).toFixed(2)))}>25%</Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.50)).toFixed(2)))}>50%</Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.75)).toFixed(2)))}>75%</Button>
+                      </div>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      Reste à payer: <span className="font-medium">{formatCurrency(Math.max(0, priceValue - amountPaid))} DH</span>
                     </div>
                   </div>
                   
@@ -2267,6 +2289,22 @@ export function PatientProfile() {
                 />
               </div>
               
+              {/* Récapitulatif rapide */}
+              <div className="grid grid-cols-3 gap-2 text-sm text-muted-foreground">
+                <div className="p-2 border rounded-md bg-gray-50">
+                  <div className="text-xs">Dents</div>
+                  <div className="font-medium">{applyAllTeeth ? 32 : selectedTeeth.length || 0}</div>
+                </div>
+                <div className="p-2 border rounded-md bg-gray-50">
+                  <div className="text-xs">Total</div>
+                  <div className="font-medium">{formatCurrency(priceValue)} DH</div>
+                </div>
+                <div className="p-2 border rounded-md bg-gray-50">
+                  <div className="text-xs">Payé</div>
+                  <div className="font-medium">{formatCurrency(amountPaid)} DH</div>
+                </div>
+              </div>
+
               <div className="flex justify-end gap-3 pt-4">
                 <Button 
                   type="button" 
@@ -2275,7 +2313,7 @@ export function PatientProfile() {
                 >
                   Annuler
                 </Button>
-                <Button type="submit">
+                <Button type="submit" disabled={!isFormValid} className={!isFormValid ? 'opacity-50 cursor-not-allowed' : ''}>
                   {editingTreatment ? 'Mettre à jour' : 'Ajouter le traitement'}
                 </Button>
               </div>
