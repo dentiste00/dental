@@ -1,7 +1,6 @@
 import { Search, LogOut, Keyboard, Command } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
@@ -13,7 +12,6 @@ export function Header() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [now, setNow] = useState<Date>(new Date());
-  const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
@@ -23,11 +21,6 @@ export function Header() {
 
   // Raccourcis clavier
   useKeyboardShortcut([
-    {
-      key: 'k',
-      ctrlKey: true,
-      callback: () => setSearchOpen(true)
-    },
     {
       key: '?',
       shiftKey: true,
@@ -69,20 +62,10 @@ export function Header() {
 
   return (
     <header className="bg-card border-b px-6 py-4 flex items-center justify-between">
-      <div className="flex items-center space-x-4 flex-1">
-        <div className="relative w-96">
-          <Button
-            variant="outline"
-            className="w-full justify-start text-sm text-muted-foreground hover:text-foreground transition-colors"
-            onClick={() => setSearchOpen(true)}
-          >
-            <Search className="mr-2 h-4 w-4" />
-            Rechercher...
-            <kbd className="pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium opacity-100 sm:flex">
-              <Command className="h-3 w-3" />K
-            </kbd>
-          </Button>
-        </div>
+      <div className="flex items-center gap-3">
+        <span className="text-base font-semibold text-primary">
+          🩺 Bienvenue Dr Ikram — Prenez soin de vos patients aujourd'hui !
+        </span>
       </div>
 
       <div className="flex items-center space-x-2">
@@ -121,7 +104,7 @@ export function Header() {
       </div>
 
       {/* Modals */}
-      <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
+      <GlobalSearch open={false} onOpenChange={() => {}} />
       <KeyboardShortcutsModal open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </header>
   );
