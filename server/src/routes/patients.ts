@@ -2,11 +2,44 @@ import { Router } from 'express';
 import { prisma } from '../db';
 import { authOptional } from '../middleware/auth';
 import { z } from 'zod';
+import { S3Client, ListObjectsV2Command, DeleteObjectsCommand, type ListObjectsV2CommandOutput } from '@aws-sdk/client-s3';
 
 export const router = Router();
 
 // All routes require auth
 router.use(authOptional());
+
+// S3 cleanup helpers
+const S3_BUCKET = process.env.S3_BUCKET as string | undefined;
+const AWS_REGION = process.env.AWS_REGION || 'eu-west-1';
+const s3 = new S3Client({ region: AWS_REGION });
+
+async function deleteAllS3ObjectsWithPrefix(prefix: string) {
+  if (!S3_BUCKET) return;
+  let continuationToken: string | undefined = undefined;
+  do {
+    const listRes: ListObjectsV2CommandOutput = await s3.send(new ListObjectsV2Command({
+      Bucket: S3_BUCKET,
+      Prefix: prefix,
+      ContinuationToken: continuationToken,
+    }));
+    const contents = listRes.Contents ?? [];
+    const keys: string[] = contents
+      .map((obj) => obj.Key)
+      .filter((k): k is string => Boolean(k));
+    if (keys.length > 0) {
+      // Delete in batches of 1000 (S3 limit)
+      for (let i = 0; i < keys.length; i += 1000) {
+        const batch = keys.slice(i, i + 1000);
+        await s3.send(new DeleteObjectsCommand({
+          Bucket: S3_BUCKET,
+          Delete: { Objects: batch.map((k) => ({ Key: k })), Quiet: true },
+        }));
+      }
+    }
+    continuationToken = listRes.IsTruncated ? listRes.NextContinuationToken : undefined;
+  } while (continuationToken);
+}
 
 // GET /api/patients?search=
 router.get('/', async (req, res) => {
@@ -35,10 +68,15 @@ router.get('/', async (req, res) => {
 
 // GET /api/patients/:id
 router.get('/:id', async (req, res) => {
-  const { id } = req.params;
-  const patient = await prisma.patients.findUnique({ where: { id }, include: { insurance: true } });
-  if (!patient) return res.status(404).json({ error: 'Patient not found' });
-  res.json(patient);
+  try {
+    const { id } = req.params;
+    const patient = await prisma.patients.findUnique({ where: { id }, include: { insurance: true } });
+    if (!patient) return res.status(404).json({ error: 'Patient not found' });
+    res.json(patient);
+  } catch (err: any) {
+    console.error('[patients] get by id failed:', err);
+    res.status(500).json({ error: 'Patients get failed', details: err?.message });
+  }
 });
 
 const upsertSchema = z.object({
@@ -101,6 +139,15 @@ router.put('/:id', async (req, res) => {
 // DELETE /api/patients/:id (hard delete; consider soft delete later)
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
+  // 1) Try to remove all S3 objects for this patient (best-effort)
+  try {
+    // Our upload keys are shaped like `${patientId}/timestamp_filename.ext`
+    await deleteAllS3ObjectsWithPrefix(`${id}/`);
+  } catch (e) {
+    console.warn('[patients] Failed to purge S3 objects for patient', id, e);
+  }
+
+  // 2) Delete the patient row. Prisma relations use onDelete: Cascade to remove dependents
   await prisma.patients.delete({ where: { id } });
   res.status(204).end();
 });

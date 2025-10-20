@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { fetchDashboardStats } from "@/services/dashboardService";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { format, formatDistanceToNow } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
@@ -72,118 +72,95 @@ export default function Dashboard() {
     queryKey: ['recentActivities'],
     queryFn: async () => {
       try {
-        // 1. Récupérer les derniers paiements
-        const { data: payments, error: paymentsError } = await supabase
-          .from('payments')
-          .select(`
-            id,
-            total_amount,
-            paid_amount,
-            date,
-            status,
-            patients (id, first_name, last_name)
-          `)
-          .order('created_at', { ascending: false })
-          .limit(3);
+        // Date locale du jour
+        const todayStr = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+          .toISOString()
+          .split('T')[0];
 
-        if (paymentsError) throw paymentsError;
-
-        // 2. Récupérer les prochains rendez-vous
-        const today = new Date().toISOString().split('T')[0];
-        
-        // D'abord, récupérer les rendez-vous
-        const { data: appointmentsData, error: appointmentsError } = await supabase
-          .from('appointments')
-          .select('id, date, status, patient_id')
-          .gte('date', today)
-          .order('date', { ascending: true })
-          .limit(3);
-
-        if (appointmentsError) {
-          console.error('Erreur lors de la récupération des rendez-vous:', appointmentsError);
-          throw appointmentsError;
+        // Charger les patients pour construire une map id -> nom
+        let patients: Array<{ id: string; first_name?: string; last_name?: string }> = [];
+        try {
+          patients = await fetchJson<Array<{ id: string; first_name?: string; last_name?: string }>>(`/api/patients`) || [];
+        } catch (error) {
+          console.log('Erreur lors du chargement des patients pour les activités récentes:', error);
+          patients = [];
         }
+        const pMap = new Map<string, { first_name?: string; last_name?: string }>();
+        for (const p of patients) pMap.set(p.id, { first_name: p.first_name, last_name: p.last_name });
 
-        // Ensuite, récupérer les informations des patients pour ces rendez-vous
-        const patientIds = [...new Set(appointmentsData?.map(a => a.patient_id).filter(Boolean) || [])];
-        let patientsMap = new Map();
-        
-        if (patientIds.length > 0) {
-          const { data: patientsData, error: patientsError } = await supabase
-            .from('patients')
-            .select('id, first_name, last_name')
-            .in('id', patientIds);
-          
-          if (patientsError) {
-            console.error('Erreur lors de la récupération des patients:', patientsError);
-          } else {
-            patientsMap = new Map(patientsData?.map(p => [p.id, p]) || []);
-          }
+        // 1) Paiements récents
+        let payments: any[] = [];
+        try {
+          payments = await fetchJson<any[]>(`/api/payments`) || [];
+        } catch (error) {
+          console.log('Erreur lors du chargement des paiements pour les activités récentes:', error);
+          payments = [];
         }
+        const paymentActivities = payments
+          .slice(0, 20) // sécurité
+          .map((payment) => {
+            const name = pMap.get(payment.patient_id);
+            const full = name ? `${name.first_name || ''} ${name.last_name || ''}`.trim() : 'Patient';
+            const ts = new Date(payment.date).getTime();
+            return {
+              id: `payment-${payment.id}`,
+              title: payment.status === 'paid' ? 'Paiement reçu' : 'Paiement en attente',
+              description: `${full} - ${(Number(payment.paid_amount ?? 0)).toFixed(2)} DH`,
+              time: ts,
+              type: 'payment' as const,
+              link: `/payments`,
+            };
+          });
 
-        // Combiner les données
-        const appointments = appointmentsData?.map(appt => ({
-          ...appt,
-          patient: patientsMap.get(appt.patient_id)
-        })) || [];
+        // 2) Prochains rendez-vous (>= aujourd'hui)
+        const allAppointments = await fetchJson<any[]>(`/api/appointments`);
+        const upcoming = (allAppointments || [])
+          .filter((a) => (a.date || '') >= todayStr)
+          .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+          .slice(0, 3)
+          .map((appointment) => {
+            const name = pMap.get(appointment.patient_id);
+            const full = name ? `${name.first_name || ''} ${name.last_name || ''}`.trim() : 'Patient';
+            const ts = new Date(appointment.date).getTime();
+            return {
+              id: `appointment-${appointment.id}`,
+              title: `Rendez-vous ${appointment.status === 'confirmed' ? 'confirmé' : 'planifié'}`,
+              description: full,
+              time: ts,
+              type: 'appointment' as const,
+              link: `/appointments`,
+            };
+          });
 
-        // 3. Récupérer les derniers patients enregistrés
-        const { data: newPatients, error: patientsError } = await supabase
-          .from('patients')
-          .select('id, first_name, last_name, created_at')
-          .order('created_at', { ascending: false })
-          .limit(3);
-
-        if (patientsError) throw patientsError;
-
-        // Formater les activités
-        const paymentActivities = (payments || []).map(payment => ({
-          id: `payment-${payment.id}`,
-          title: payment.status === 'paid' ? 'Paiement reçu' : 'Paiement en attente',
-          description: `${payment.patients?.first_name || ''} ${payment.patients?.last_name || ''} - ${(payment.paid_amount || 0).toFixed(2)} DH`,
-          time: formatDistanceToNow(new Date(payment.date), { addSuffix: true, locale: fr }),
-          type: 'payment' as const,
-          link: `/payments`
-        }));
-
-        const appointmentActivities = appointments.map(appointment => {
-          const appointmentDate = appointment.date;
-          const patient = appointment.patient;
-          
-          return {
-            id: `appointment-${appointment.id}`,
-            title: `Rendez-vous ${appointment.status === 'confirmed' ? 'confirmé' : 'planifié'}`,
-            description: patient ? `${patient.first_name} ${patient.last_name}` : 'Patient inconnu',
-            time: formatDistanceToNow(new Date(appointmentDate), { addSuffix: true, locale: fr }),
-            type: 'appointment' as const,
-            link: `/appointments`
-          };
-        });
-
-        const patientActivities = (newPatients || []).map(patient => ({
+        // 3) Nouveaux patients
+        const newPatients = (patients || []).slice(0, 3).map((patient: any) => ({
           id: `patient-${patient.id}`,
           title: 'Nouveau patient enregistré',
-          description: `${patient.first_name} ${patient.last_name}`,
-          time: formatDistanceToNow(new Date(patient.created_at), { addSuffix: true, locale: fr }),
+          description: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
+          time: patient.created_at ? new Date(patient.created_at).getTime() : 0,
           type: 'patient' as const,
-          link: `/patients/${patient.id}`
+          link: `/patients/${patient.id}`,
         }));
 
-        // Combiner et trier toutes les activités par date
-        return [...paymentActivities, ...appointmentActivities, ...patientActivities]
-          .sort((a, b) => {
-            // Trier par date (les plus récentes en premier)
-            return new Date(b.time).getTime() - new Date(a.time).getTime();
-          })
-          .slice(0, 5); // Limiter à 5 activités
+        const items = [...paymentActivities, ...upcoming, ...newPatients]
+          .sort((a, b) => (b.time as number) - (a.time as number))
+          .slice(0, 5)
+          .map((item) => ({
+            ...item,
+            time: item.time ? formatDistanceToNow(new Date(item.time as number), { addSuffix: true, locale: fr }) : '',
+          })) as RecentActivity[];
 
+        return items;
       } catch (error) {
-        console.error('Erreur lors du chargement des activités récentes:', error);
-        return [];
+        console.error('Erreur lors de la récupération des activités récentes:', error);
+        return []; // Retourner un tableau vide au lieu de planter
       }
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
-    retry: 2
+    retry: 1, // Réduire le nombre de tentatives
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    refetchInterval: 15000,
   });
 
   // Gestion des erreurs
@@ -196,21 +173,26 @@ export default function Dashboard() {
   // Gérer les états de chargement
   const isLoading = isStatsLoading || isLoadingActivities;
 
-  // Afficher un message d'erreur si nécessaire
-  if (statsError || !stats) {
+  // Afficher un message d'erreur seulement si l'erreur est critique ET qu'on n'a pas de stats du tout
+  if (statsError && !stats) {
     return (
       <div className="flex flex-col items-center justify-center p-8">
-        <div className="bg-red-50 p-4 rounded-lg max-w-md w-full text-center">
-          <h2 className="text-lg font-medium text-red-800">Erreur de chargement</h2>
-          <p className="text-sm text-red-600 mt-2">
+        <div className="bg-gradient-to-br from-red-50 to-blue-50 p-6 rounded-lg max-w-md w-full text-center border border-red-200">
+          <div className="flex items-center justify-center mb-3">
+            <div className="w-12 h-12 rounded-full bg-gradient-to-r from-red-500 to-blue-500 flex items-center justify-center">
+              <span className="text-white text-xl font-bold">!</span>
+            </div>
+          </div>
+          <h2 className="text-lg font-medium text-red-700 mb-2">Erreur de chargement</h2>
+          <p className="text-sm text-blue-700 mb-4">
             Une erreur est survenue lors du chargement des données du tableau de bord.
           </p>
           <Button 
             variant="outline" 
-            className="mt-4"
+            className="mt-2 border-red-300 text-red-700 hover:bg-red-50 hover:border-red-400"
             onClick={() => window.location.reload()}
           >
-            Réessayer
+            🔄 Réessayer
           </Button>
         </div>
       </div>
@@ -367,6 +349,51 @@ export default function Dashboard() {
                           Aucune activité récente
                         </div>
                       )}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Conteneurs: Ordonnance & Certificat médical */}
+              <div className="grid gap-4 md:grid-cols-2">
+                {/* Ordonnance */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Ordonnance</CardTitle>
+                    <CardDescription>Créer et imprimer une ordonnance personnalisée</CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex items-center justify-between">
+                    <div className="text-sm text-muted-foreground">
+                      Accédez au générateur d'ordonnances ou aux modèles.
+                    </div>
+                    <div className="flex gap-2">
+                      <Button variant="outline" onClick={() => navigate('/stationery/templates')}>
+                        Modèles
+                      </Button>
+                      <Button onClick={() => navigate('/stationery/prescription')}>
+                        Nouvelle ordonnance
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Certificat médical */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Certificat médical</CardTitle>
+                    <CardDescription>Éditer rapidement un certificat médical</CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex items-center justify-between">
+                    <div className="text-sm text-muted-foreground">
+                      Choisissez un modèle ou créez un certificat.
+                    </div>
+                    <div className="flex gap-2">
+                      <Button variant="outline" onClick={() => navigate('/stationery/certificate')}>
+                        Modèles
+                      </Button>
+                      <Button onClick={() => navigate('/stationery/certificate/medical')}>
+                        Nouveau certificat
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>

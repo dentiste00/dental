@@ -23,6 +23,8 @@ export function useKeyboardShortcut(shortcuts: ShortcutConfig[]) {
 
         // Vérifier si la combinaison de touches correspond
         if (
+          event.key && 
+          key &&
           event.key.toLowerCase() === key.toLowerCase() &&
           event.ctrlKey === ctrlKey &&
           event.shiftKey === shiftKey &&

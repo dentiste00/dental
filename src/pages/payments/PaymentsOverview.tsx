@@ -144,7 +144,7 @@ export function PaymentsOverview() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Tableau de bord des paiements</h2>
           <p className="text-sm text-muted-foreground">
-            {getDateRangeText(timeRange)}
+            {getDateRangeText(timeRange)} • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -208,14 +208,14 @@ export function PaymentsOverview() {
           {payments.length === 0 ? (
             <div className="text-center py-8">
               <User className="mx-auto h-12 w-12 text-muted-foreground" />
-              <h3 className="mt-2 text-sm font-semibold">Aucun paiement</h3>
+              <h3 className="mt-2 text-sm font-semibold">Aucun traitement facturé</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                Commencez par enregistrer un paiement.
+                Les paiements apparaîtront automatiquement après ajout de traitements avec prix.
               </p>
               <div className="mt-6">
-                <Button onClick={() => navigate('/payments/transactions/new')}>
+                <Button onClick={() => navigate('/patients')}>
                   <Plus className="-ml-0.5 mr-1.5 h-4 w-4" />
-                  Nouveau paiement
+                  Voir les patients
                 </Button>
               </div>
             </div>
@@ -249,7 +249,14 @@ export function PaymentsOverview() {
                     <tr 
                       key={payment.id} 
                       className="hover:bg-gray-50 cursor-pointer"
-                      onClick={() => navigate(`/payments/transactions/${payment.id}`)}
+                      onClick={() => {
+                        if (payment.type === 'treatment') {
+                          // Pour les traitements, rediriger vers le profil patient
+                          navigate(`/patients/${payment.patientId}`);
+                        } else {
+                          navigate(`/payments/transactions/${payment.id}`);
+                        }
+                      }}
                     >
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">

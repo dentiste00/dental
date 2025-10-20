@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { format, parseISO, isToday } from "date-fns";
+import { format } from "date-fns";
 import { fr } from 'date-fns/locale';
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 interface PatientData {
   id: string;
@@ -28,129 +28,43 @@ interface Appointment {
 }
 
 const fetchTodaysAppointments = async (): Promise<Appointment[]> => {
-  try {
-    // 1. Vérifier d'abord s'il y a des rendez-vous dans la base
-    console.log('Vérification des rendez-vous dans la base de données...');
-    
-    // Récupérer tous les rendez-vous pour voir ce qu'il y a dans la base
-    const { data: allAppointments, error: allError } = await supabase
-      .from('appointments')
-      .select('*')
-      .limit(5);
-      
-    console.log('Tous les rendez-vous (5 premiers):', allAppointments);
-    
-    // Date d'aujourd'hui au format YYYY-MM-DD
-    const today = new Date();
-    const todayStr = format(today, 'yyyy-MM-dd');
-    const now = new Date();
-    
-    console.log('Date du jour:', todayStr);
-    console.log('Heure actuelle:', format(now, 'HH:mm'));
-    
-    // 2. Requête pour les rendez-vous d'aujourd'hui
-    const { data: appointmentsData, error } = await supabase
-      .from('appointments')
-      .select(`
-        id,
-        patient_id,
-        date,
-        time,
-        type,
-        status,
-        notes,
-        created_at,
-        updated_at,
-        patients (
-          id,
-          first_name,
-          last_name
-        )
-      `)
-      .eq('date', todayStr)
-      .in('status', ['scheduled', 'confirmed'])  // Inclure à la fois 'scheduled' et 'confirmed'
-      .order('time', { ascending: true });
-      
-    console.log('Requête exécutée avec les paramètres:', {
-      date: todayStr,
-      status: ['scheduled', 'confirmed']
-    });
+  // Date locale du jour (éviter les décalages UTC)
+  const todayStr = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+    .toISOString()
+    .split('T')[0];
 
-    if (error) {
-      console.error('Erreur lors de la récupération des rendez-vous:', error);
-      throw error;
-    }
-    
-    console.log('Rendez-vous récupérés pour aujourd\'hui:', appointmentsData);
-    
-    // Afficher les statuts disponibles dans les rendez-vous
-    if (appointmentsData && appointmentsData.length > 0) {
-      const statuses = [...new Set(appointmentsData.map(a => a.status))];
-      console.log('Statuts des rendez-vous trouvés:', statuses);
-    }
-    
-    // Si pas de rendez-vous, vérifier avec une requête plus large
-    if (!appointmentsData || appointmentsData.length === 0) {
-      console.log('Aucun rendez-vous trouvé pour aujourd\'hui. Vérification des rendez-vous à venir...');
-      
-      // Vérifier les 5 prochains jours
-      const next5Days = new Date();
-      next5Days.setDate(next5Days.getDate() + 5);
-      const next5DaysStr = format(next5Days, 'yyyy-MM-dd');
-      
-      const { data: upcomingAppointments } = await supabase
-        .from('appointments')
-        .select(`
-          *,
-          patients (
-            id,
-            first_name,
-            last_name
-          )
-        `)
-        .gte('date', todayStr)
-        .lte('date', next5DaysStr)
-        .order('date', { ascending: true })
-        .order('time', { ascending: true });
-        
-      console.log('Rendez-vous à venir (5 prochains jours):', upcomingAppointments);
-      
-      if (upcomingAppointments && upcomingAppointments.length > 0) {
-        console.log('Prochains rendez-vous trouvés (mais pas pour aujourd\'hui):', 
-          upcomingAppointments.map(a => ({
-            date: a.date, 
-            time: a.time,
-            status: a.status,
-            patient_id: a.patient_id,
-            patient_name: a.patients ? `${a.patients.first_name} ${a.patients.last_name}` : 'Inconnu'
-          }))
-        );
-      }
-      
-      return [];
-    }
+  // Récupérer les rendez-vous du jour via l'API backend
+  const appointmentsData = await fetchJson<any[]>(`/api/appointments?date=${todayStr}`);
 
-    // Mapper les données pour correspondre à l'interface Appointment
-    const appointments = appointmentsData.map(appointment => {
-      const timeString = appointment.time ? 
-        new Date(`1970-01-01T${appointment.time}`).toLocaleTimeString('fr-FR', { 
-          hour: '2-digit', 
-          minute: '2-digit' 
-        }) : '--:--';
-      
+  if (!appointmentsData || appointmentsData.length === 0) return [];
+
+  // Récupérer les patients pour enrichir les noms
+  const patients = await fetchJson<Array<{ id: string; first_name?: string; last_name?: string }>>(`/api/patients`);
+  const patientMap = new Map<string, { first_name?: string; last_name?: string }>();
+  for (const p of patients || []) patientMap.set(p.id, { first_name: p.first_name, last_name: p.last_name });
+
+  // Mapper les données pour correspondre à l'interface Appointment
+  const appointments: Appointment[] = appointmentsData
+    .filter((a) => ['scheduled', 'confirmed'].includes(String(a.status || ''))) // même filtre que l'ancienne version
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+    .map((appointment) => {
+      const timeString = appointment.time
+        ? new Date(`1970-01-01T${appointment.time}`).toLocaleTimeString('fr-FR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '--:--';
+
+      const p = patientMap.get(appointment.patient_id || '');
       return {
         ...appointment,
         appointment_date: appointment.date,
         appointment_time: timeString,
-      };
+        patients: p ? { id: appointment.patient_id, ...p } : undefined,
+      } as Appointment;
     });
-    
-    console.log('Rendez-vous formatés:', appointments);
-    return appointments as Appointment[];
-  } catch (error) {
-    console.error('Error in fetchTodaysAppointments:', error);
-    return [];
-  }
+
+  return appointments;
 };
 
 export function TodaysAppointments() {
@@ -158,7 +72,8 @@ export function TodaysAppointments() {
     queryKey: ['todaysAppointments'],
     queryFn: fetchTodaysAppointments,
     refetchOnWindowFocus: true,
-    refetchInterval: 300000, // Rafraîchir toutes les 5 minutes
+    staleTime: 0,
+    refetchInterval: 15000, // 15s
     refetchIntervalInBackground: true,
   });
 
@@ -214,18 +129,7 @@ export function TodaysAppointments() {
     );
   }
 
-  // Vérifier les données des rendez-vous
-  if (appointments && appointments.length > 0) {
-    console.log('Données des rendez-vous à afficher:', {
-      count: appointments.length,
-      sample: appointments[0],
-      patients: appointments.map(a => ({
-        id: a.patient_id,
-        name: a.patients ? `${a.patients.first_name} ${a.patients.last_name}` : 'Inconnu',
-        time: a.appointment_time
-      }))
-    });
-  }
+  // Pas de logs verbeux en production
 
   return (
     <Card className="h-full flex flex-col">

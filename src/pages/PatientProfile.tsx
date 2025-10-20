@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +47,7 @@ import {
   Save
 } from "lucide-react";
 import { fetchJson } from "@/lib/api";
+import { TREATMENT_OPTIONS } from "@/utils/dentalData";
 
 interface PatientData {
   id: string;
@@ -118,6 +120,7 @@ export function PatientProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
 
   // États principaux
   const [loading, setLoading] = useState(true);
@@ -223,11 +226,11 @@ export function PatientProfile() {
   // Quand on ouvre le formulaire, préparer les valeurs par défaut
   useEffect(() => {
     if (showAddTreatment) {
-      setPriceValue(editingTreatment?.price || 0);
-      setAmountPaid(editingTreatment?.amount_paid || 0);
+      setPriceValue(0);
+      setAmountPaid(0);
       setActiveTreatment(null);
     }
-  }, [showAddTreatment, editingTreatment]);
+  }, [showAddTreatment]);
 
   // Réinitialiser l'étiquette globale quand on ferme le formulaire
   useEffect(() => {
@@ -569,11 +572,11 @@ export function PatientProfile() {
 
   // États pour les dialogs
   const [openNewApt, setOpenNewApt] = useState(false);
-  const [openNewPayment, setOpenNewPayment] = useState(false);
   const [openEditProfile, setOpenEditProfile] = useState(false);
   const [openEditApt, setOpenEditApt] = useState(false);
   const [openEditPay, setOpenEditPay] = useState(false);
   const [openDeletePayment, setOpenDeletePayment] = useState(false);
+  const [openEditTreatmentPayment, setOpenEditTreatmentPayment] = useState(false);
   const [deletingPaymentId, setDeletingPaymentId] = useState<string | null>(null);
   const [openNewDoc, setOpenNewDoc] = useState(false);
   const [openUpload, setOpenUpload] = useState(false);
@@ -637,16 +640,13 @@ export function PatientProfile() {
       const data = await fetchJson<any>(`/api/patients/${id}`);
       
       // Créer un nouvel objet avec la structure PatientData
-      // Utilisation d'une assertion de type pour indiquer que data peut contenir cin
-      const typedData = data as { cin?: string } & typeof data;
-      
       const patientData: PatientData = {
         id: data.id,
         first_name: data.first_name || '',
         last_name: data.last_name || '',
         email: data.email || null,
         phone: data.phone || null,
-        cin: typedData.cin || null,  // Utilisation de la donnée typée
+        cin: data.cin || null,
         date_of_birth: data.date_of_birth || null,
         address: data.address || null,
         blood_type: data.blood_type || null,
@@ -660,8 +660,12 @@ export function PatientProfile() {
       setPatientData(patientData);
     } catch (error) {
       console.error("Erreur lors de la récupération du patient:", error);
-      // Ne pas afficher de toast d'erreur au chargement initial pour éviter les faux positifs
-      // L'utilisateur verra simplement l'état de chargement qui se termine
+      toast({
+        variant: "destructive",
+        title: "Patient non trouvé",
+        description: "Ce patient n'existe plus ou a été supprimé.",
+      });
+      navigate('/patients');
     } finally {
       setLoading(false);
     }
@@ -899,7 +903,11 @@ export function PatientProfile() {
 
       toast({ title: "Profil mis à jour", description: "Les informations du patient ont été enregistrées." });
       setOpenEditProfile(false);
+      // Recharger les données du patient
       fetchPatientData();
+      // Invalider le cache pour synchroniser avec les autres pages
+      queryClient.invalidateQueries({ queryKey: ['patient', id] });
+      queryClient.invalidateQueries({ queryKey: ['patients'] });
     } catch (error) {
       console.error(error);
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de mettre à jour le profil" });
@@ -910,10 +918,9 @@ export function PatientProfile() {
 
   const fetchMetrics = async () => {
     try {
-      const [appointments, treatments, paymentsData] = await Promise.all([
+      const [appointments, treatments] = await Promise.all([
         fetchJson<PatientAppointment[]>(`/api/appointments?patientId=${id}`),
         fetchJson<any[]>(`/api/treatments?patientId=${id}`),
-        fetchJson<any[]>(`/api/payments?patientId=${id}`),
       ]);
 
       let totalPaid = 0;
@@ -921,16 +928,21 @@ export function PatientProfile() {
       let paidInvoices = 0;
       let totalInvoices = 0;
       
-      (paymentsData || []).forEach((p: any) => {
-        const totalAmount = Number(p.total_amount || 0);
-        const paidAmount = Number(p.paid_amount || 0);
+      // Calculer les totaux à partir des traitements avec prix
+      (treatments || []).forEach((treatment: any) => {
+        const price = Number(treatment.price || 0);
+        const amountPaid = Number(treatment.amount_paid || 0);
         
-        totalPaid += paidAmount;
-        totalDue += totalAmount;
-        totalInvoices += 1;
-        
-        if (paidAmount >= totalAmount || (p.status || "").toLowerCase() === "paid") {
-          paidInvoices += 1;
+        // Ne compter que les traitements qui ont un prix
+        if (price > 0) {
+          totalPaid += amountPaid;
+          totalDue += price;
+          totalInvoices += 1;
+          
+          // Considérer comme payé si le montant payé >= prix ou statut = 'paid'
+          if (amountPaid >= price || (treatment.status || "").toLowerCase() === "paid") {
+            paidInvoices += 1;
+          }
         }
       });
       
@@ -948,6 +960,52 @@ export function PatientProfile() {
       });
     } catch (error) {
       console.error("Erreur lors du chargement des métriques:", error);
+    }
+  };
+
+  // Fonction utilitaire pour rafraîchir les traitements et métriques
+  const refreshTreatmentsAndMetrics = async () => {
+    await fetchDentalTreatments();
+    await fetchMetrics();
+  };
+
+  // Fonction pour mettre à jour le paiement d'un traitement
+  const handleUpdateTreatmentPayment = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingTreatment) return;
+
+    const formData = new FormData(e.currentTarget);
+    const paidAmount = Number(formData.get('paid_amount')) || 0;
+    const totalAmount = Number(editingTreatment.price) || 0;
+    
+    // Calculer automatiquement le statut
+    const status = paidAmount >= totalAmount ? 'paid' : paidAmount > 0 ? 'partially_paid' : 'pending';
+
+    try {
+      await fetchJson(`/api/treatments/${editingTreatment.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...editingTreatment,
+          amount_paid: paidAmount,
+          status: status
+        })
+      });
+
+      toast({ 
+        title: "Paiement mis à jour", 
+        description: `Le paiement pour le traitement dent ${editingTreatment.tooth_number} a été mis à jour.` 
+      });
+      
+      setOpenEditTreatmentPayment(false);
+      setEditingTreatment(null);
+      await refreshTreatmentsAndMetrics();
+    } catch (error) {
+      console.error("Erreur lors de la mise à jour du paiement:", error);
+      toast({ 
+        variant: "destructive", 
+        title: "Erreur", 
+        description: "Impossible de mettre à jour le paiement" 
+      });
     }
   };
 
@@ -997,48 +1055,6 @@ export function PatientProfile() {
     }
   };
 
-  const handleSubmitNewPayment = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget as HTMLFormElement;
-    const formData = new FormData(form);
-    const total = parseFloat((formData.get("total") as string) || "0");
-    const paid = parseFloat((formData.get("paid") as string) || "0");
-    
-    // Map French status values to English database values
-    const statusMapping: { [key: string]: string } = {
-      "payé": "paid",
-      "partiellement payé": "paid", // Consider partially paid as paid for now
-      "impayé": "pending"
-    };
-    
-    const frenchStatus = formData.get("pstatus") as string;
-    const dbStatus = statusMapping[frenchStatus] || "pending";
-    
-    try {
-      await fetchJson(`/api/payments`, {
-        method: 'POST',
-        body: JSON.stringify({
-          patient_id: id as string,
-          total_amount: total,
-          paid_amount: paid,
-          type: 'Traitement',
-          method: (formData.get('method') as string) || 'cash',
-          status: dbStatus,
-          notes: '',
-          date: new Date().toISOString().split('T')[0],
-        })
-      });
-      toast({ title: "Paiement enregistré", description: "Le paiement a été ajouté avec succès" });
-      setOpenNewPayment(false);
-      form.reset();
-      fetchMetrics();
-      // Refresh payments list so it shows up immediately in the profile tab
-      fetchPatientPayments();
-    } catch (error) {
-      console.error("Erreur lors de l'enregistrement du paiement:", error);
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer le paiement" });
-    }
-  };
 
   const handleRemoveImage = (index: number) => {
     setRadioImages(radioImages.filter((_, i) => i !== index));
@@ -1332,8 +1348,10 @@ export function PatientProfile() {
                   <p className="text-2xl font-bold">{metrics.totalSessions}</p>
                 </div>
                 <div className="p-4 border rounded-lg md:col-span-1">
-                  <p className="text-sm text-muted-foreground">Paiements</p>
-                  <p className="text-2xl font-bold">{metrics.totalPaid.toFixed(2)} DHS</p>
+                  <p className="text-sm text-muted-foreground">Reste à payer</p>
+                  <p className={`text-2xl font-bold ${metrics.totalRemaining > 0 ? 'text-red-500' : 'text-green-500'}`}>
+                    {metrics.totalRemaining.toFixed(2)} DHS
+                  </p>
                   <div className="mt-2 space-y-1">
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">Total dû :</span>
@@ -1408,198 +1426,164 @@ export function PatientProfile() {
 
           {/* Gestion des paiements */}
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
+            <CardHeader>
               <div>
                 <CardTitle>Historique des paiements</CardTitle>
-                <CardDescription>Liste complète des paiements du patient</CardDescription>
+                <CardDescription>Paiements automatiquement liés aux traitements effectués</CardDescription>
               </div>
-              <Dialog open={openNewPayment} onOpenChange={setOpenNewPayment}>
-                <DialogTrigger asChild>
-                  <Button>Ajouter un paiement</Button>
-                </DialogTrigger>
-                <DialogContent className="max-w-lg">
-                  <DialogHeader>
-                    <DialogTitle>Ajouter un paiement</DialogTitle>
-                    <DialogDescription>Enregistrez un paiement pour ce patient.</DialogDescription>
-                  </DialogHeader>
-                  <form onSubmit={handleSubmitNewPayment} className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="total">Montant total (€)</Label>
-                        <Input id="total" name="total" type="number" step="0.01" min="0" required />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="paid">Montant payé (€)</Label>
-                        <Input id="paid" name="paid" type="number" step="0.01" min="0" required />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="method">Méthode de paiement</Label>
-                      <Select name="method" required>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Sélectionner" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Espèces">Espèces</SelectItem>
-                          <SelectItem value="Carte">Carte bancaire</SelectItem>
-                          <SelectItem value="Chèque">Chèque</SelectItem>
-                          <SelectItem value="Virement">Virement</SelectItem>
-                          <SelectItem value="Autre">Autre</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="pstatus">Statut</Label>
-                      <Select name="pstatus" required>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Sélectionner" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="payé">Payé</SelectItem>
-                          <SelectItem value="partiellement payé">Partiellement payé</SelectItem>
-                          <SelectItem value="impayé">Impayé</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex justify-end gap-3">
-                      <Button type="button" variant="outline" onClick={() => setOpenNewPayment(false)}>Annuler</Button>
-                      <Button type="submit">Enregistrer</Button>
-                    </div>
-                  </form>
-                </DialogContent>
-              </Dialog>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {patientPayments.length > 0 ? patientPayments.map((payment) => (
-                  <div key={payment.id}>
-                    <div
-                      className="group flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
-                      onClick={() => {
-                        setEditingPayment(payment);
-                        setOpenEditPay(true);
-                      }}
-                    >
-                      <div className="space-y-1 flex-1">
-                        <div className="flex items-center gap-2">
-                          <CreditCard className="h-4 w-4 text-muted-foreground" />
-                          <span className="font-medium">
-                            {Number(payment.total_amount ?? 0).toFixed(2)} MAD ({Number(payment.paid_amount ?? 0).toFixed(2)} MAD payé)
-                          </span>
-                          {payment.status === "paid" ? (
-                            <Badge className="bg-green-500">Payé</Badge>
-                          ) : payment.status === "cancelled" ? (
-                            <Badge className="bg-gray-500">Annulé</Badge>
-                          ) : payment.status === "overdue" ? (
-                            <Badge className="bg-orange-500">En retard</Badge>
-                          ) : payment.paid_amount > 0 ? (
-                            <Badge className="bg-blue-500">En attente (partiel)</Badge>
-                          ) : (
-                            <Badge className="bg-blue-500">En attente</Badge>
-                          )}
-                        </div>
-                        <div className="text-sm text-muted-foreground">
-                          {new Date(payment.date).toLocaleDateString('fr-FR')} • {payment.method || "—"} • {(Number(payment.total_amount ?? 0) - Number(payment.paid_amount ?? 0)).toFixed(2)} MAD restant
-                        </div>
-                      </div>
-                      <div 
-                        className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-red-500 hover:bg-red-50 hover:text-red-600"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeletingPaymentId(payment.id);
-                            setOpenDeletePayment(true);
+                {dentalTreatments.length > 0 ? dentalTreatments
+                  .filter(treatment => treatment.price && treatment.price > 0)
+                  .map((treatment) => {
+                    const totalAmount = Number(treatment.price) || 0;
+                    const paidAmount = Number(treatment.amount_paid) || 0;
+                    const remainingAmount = totalAmount - paidAmount;
+                    const status = treatment.status || (remainingAmount <= 0 ? 'paid' : 'pending');
+                    
+                    return (
+                      <div key={treatment.id} className="group">
+                        <div 
+                          className="flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
+                          onClick={() => {
+                            setEditingTreatment(treatment);
+                            setOpenEditTreatmentPayment(true);
                           }}
                         >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                    
-                    <Dialog 
-                      open={openEditPay && editingPayment?.id === payment.id} 
-                      onOpenChange={(o) => { 
-                        setOpenEditPay(o); 
-                        if (!o) setEditingPayment(null); 
-                      }}
-                    >
-                      <DialogContent className="max-w-lg">
-                        <DialogHeader>
-                          <DialogTitle>Modifier le paiement</DialogTitle>
-                          <DialogDescription>Mettez à jour les informations du paiement.</DialogDescription>
-                        </DialogHeader>
-                        <form onSubmit={handleUpdatePayment} className="space-y-4">
-                          <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                              <Label htmlFor="total">Montant total (MAD)</Label>
-                              <Input id="total" name="total" type="number" step="0.01" min="0" defaultValue={payment.total_amount} required />
+                          <div className="space-y-1 flex-1">
+                            <div className="flex items-center gap-2">
+                              <CreditCard className="h-4 w-4 text-muted-foreground" />
+                              <span className="font-medium">
+                                {totalAmount.toFixed(2)} DH ({paidAmount.toFixed(2)} DH payé)
+                              </span>
+                              {status === "paid" || remainingAmount <= 0 ? (
+                                <Badge className="bg-green-500">Payé</Badge>
+                              ) : paidAmount > 0 ? (
+                                <Badge className="bg-blue-500">Partiel</Badge>
+                              ) : (
+                                <Badge className="bg-orange-500">Reste à payer</Badge>
+                              )}
                             </div>
-                            <div className="space-y-2">
-                              <Label htmlFor="paid">Montant payé (MAD)</Label>
-                              <Input id="paid" name="paid" type="number" step="0.01" min="0" defaultValue={payment.paid_amount} required />
+                            <div className="text-sm text-muted-foreground flex items-center gap-2">
+                              <span>Dent {treatment.tooth_number} • {treatment.treatment_type}</span>
+                              {treatment.treatment_date && (
+                                <>
+                                  <span>•</span>
+                                  <span>{new Date(treatment.treatment_date).toLocaleDateString('fr-FR')}</span>
+                                </>
+                              )}
+                              <span>•</span>
+                              <span className={remainingAmount > 0 ? "text-orange-600 font-medium" : "text-green-600"}>
+                                {remainingAmount > 0 ? `${remainingAmount.toFixed(2)} DH restant` : "Soldé"}
+                              </span>
                             </div>
                           </div>
-                          <div className="space-y-2">
-                            <Label htmlFor="method">Méthode de paiement</Label>
-                            <Select name="method" defaultValue={payment.method || ""} required>
-                              <SelectTrigger>
-                                <SelectValue placeholder="Sélectionner" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="Espèces">Espèces</SelectItem>
-                                <SelectItem value="Carte">Carte bancaire</SelectItem>
-                                <SelectItem value="Chèque">Chèque</SelectItem>
-                                <SelectItem value="Virement">Virement</SelectItem>
-                                <SelectItem value="Autre">Autre</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div className="space-y-2">
-                            <Label htmlFor="pstatus">Statut</Label>
-                            <Select name="pstatus" defaultValue={payment.status} required>
-                              <SelectTrigger>
-                                <SelectValue placeholder="Sélectionner" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="paid">Payé</SelectItem>
-                                <SelectItem value="pending">En attente</SelectItem>
-                                <SelectItem value="overdue">En retard</SelectItem>
-                                <SelectItem value="cancelled">Annulé</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div className="space-y-2">
-                            <Label htmlFor="date">Date</Label>
-                            <Input id="date" name="date" type="date" defaultValue={payment.date} required />
-                          </div>
-                          <div className="flex justify-end gap-3">
-                            <Button 
-                              type="button" 
-                              variant="outline" 
-                              onClick={() => { 
-                                setOpenEditPay(false); 
-                                setEditingPayment(null); 
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="opacity-0 group-hover:opacity-100 transition-opacity"
+                              onClick={(e) => {
+                                e.stopPropagation(); // Empêcher l'ouverture du dialog
+                                setEditingTreatment(treatment);
+                                setOpenEditTreatmentPayment(true);
                               }}
                             >
-                              Annuler
+                              💰 Modifier
                             </Button>
-                            <Button type="submit">Enregistrer</Button>
                           </div>
-                        </form>
-                      </DialogContent>
-                    </Dialog>
+                        </div>
+                      </div>
+                    );
+                  }) : (
+                  <div className="text-center py-8">
+                    <CreditCard className="mx-auto h-12 w-12 text-gray-400" />
+                    <h3 className="mt-2 text-sm font-medium text-gray-900">Aucun traitement facturé</h3>
+                    <p className="mt-1 text-sm text-gray-500">Les paiements apparaîtront automatiquement après ajout de traitements avec prix.</p>
                   </div>
-                )) : (
-                  <div className="text-center py-8 text-muted-foreground">Aucun paiement enregistré</div>
                 )}
               </div>
             </CardContent>
           </Card>
+
+          {/* Dialog de modification du paiement de traitement */}
+          <Dialog open={openEditTreatmentPayment} onOpenChange={setOpenEditTreatmentPayment}>
+            <DialogContent className="max-w-md">
+              <DialogHeader>
+                <DialogTitle>Modifier le paiement</DialogTitle>
+                <DialogDescription>
+                  {editingTreatment && (
+                    <>Traitement : Dent {editingTreatment.tooth_number} • {editingTreatment.treatment_type}</>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleUpdateTreatmentPayment} className="space-y-4">
+                {editingTreatment && (
+                  <>
+                    <div className="space-y-2">
+                      <Label>Montant total</Label>
+                      <div className="p-3 bg-gray-50 rounded border">
+                        {Number(editingTreatment.price).toFixed(2)} DH
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="paid_amount">Montant payé (DH)</Label>
+                      <div className="flex gap-2">
+                        <Input 
+                          id="paid_amount"
+                          name="paid_amount" 
+                          type="number" 
+                          step="0.01" 
+                          min="0" 
+                          defaultValue={editingTreatment.amount_paid || 0}
+                          placeholder="0.00"
+                          required 
+                          onChange={(e) => {
+                            const value = Number(e.target.value);
+                            const maxAmount = Number(editingTreatment.price);
+                            if (value > maxAmount) {
+                              e.target.value = maxAmount.toString();
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="px-3 whitespace-nowrap"
+                          onClick={() => {
+                            const input = document.getElementById('paid_amount') as HTMLInputElement;
+                            if (input) {
+                              input.value = editingTreatment.price.toString();
+                            }
+                          }}
+                        >
+                          💰 Payer en total
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      💡 Le statut sera calculé automatiquement selon le montant payé
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-end gap-3">
+                  <Button 
+                    type="button" 
+                    variant="outline" 
+                    onClick={() => {
+                      setOpenEditTreatmentPayment(false);
+                      setEditingTreatment(null);
+                    }}
+                  >
+                    Annuler
+                  </Button>
+                  <Button type="submit">Enregistrer</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
 
           {/* Suivi des traitements - ajout et liste */}
           <Card>
@@ -2106,11 +2090,18 @@ export function PatientProfile() {
                     <Input 
                       id="treatment_type" 
                       name="treatment_type" 
+                      list="all_treatments_list"
                       required 
                       defaultValue={editingTreatment?.treatment_type || ''}
                       placeholder="Ex: Détartrage, Obturation..."
                       onChange={(e) => {
-                        if (isMultiSelect) setGlobalTreatmentLabel(e.currentTarget.value || null);
+                        const value = e.currentTarget.value || '';
+                        if (isMultiSelect) setGlobalTreatmentLabel(value || null);
+                        const match = TREATMENT_OPTIONS.find(opt => opt.name === value);
+                        if (match) {
+                          const isMulti = predefinedTreatments.some(pt => pt.name === match.name && pt.multiTooth);
+                          setActiveTreatment({ name: match.name, defaultPrice: match.price, multiTooth: isMulti });
+                        }
                       }}
                     />
                     {(applyAllTeeth || selectedTeeth.length > 1) && (
@@ -2118,6 +2109,11 @@ export function PatientProfile() {
                         {applyAllTeeth ? '32 dents sélectionnées' : `${selectedTeeth.length} dents sélectionnées`}
                       </p>
                     )}
+                    <datalist id="all_treatments_list">
+                      {Array.from(new Set([...predefinedTreatments.map(t => t.name), ...TREATMENT_OPTIONS.map(o => o.name)])).map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
                   </div>
                   
                   <div className="space-y-2">
@@ -2245,10 +2241,7 @@ export function PatientProfile() {
         <TabsContent value="fdi" className="space-y-6">
           <FdiTreatment 
             patientId={id!}
-            onDiagnosisUpdate={() => {
-              fetchDentalTreatments();
-              fetchMetrics();
-            }}
+            onDiagnosisUpdate={refreshTreatmentsAndMetrics}
           />
         </TabsContent>
 
@@ -2373,16 +2366,24 @@ export function PatientProfile() {
                       <Input 
                         id="treatment_type" 
                         name="treatment_type" 
-                        list="treatments_list"
+                        list="all_treatments_list_2"
                         defaultValue={editingTreatment?.treatment_type || ''}
                         required 
+                        onChange={(e) => {
+                          const value = e.currentTarget.value || '';
+                          const match = TREATMENT_OPTIONS.find(opt => opt.name === value);
+                          if (match) {
+                            const isMulti = predefinedTreatments.some(pt => pt.name === match.name && pt.multiTooth);
+                            setActiveTreatment({ name: match.name, defaultPrice: match.price, multiTooth: isMulti });
+                          }
+                        }}
                       />
                       {selectedTeeth.length > 1 && (
                         <p className="text-xs text-muted-foreground">{selectedTeeth.length} dents sélectionnées</p>
                       )}
-                      <datalist id="treatments_list">
-                        {predefinedTreatments.map((t) => (
-                          <option key={t.name} value={t.name} />
+                      <datalist id="all_treatments_list_2">
+                        {Array.from(new Set([...predefinedTreatments.map(t => t.name), ...TREATMENT_OPTIONS.map(o => o.name)])).map((name) => (
+                          <option key={name} value={name} />
                         ))}
                       </datalist>
                     </div>

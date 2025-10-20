@@ -19,6 +19,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useNavigate } from "react-router-dom";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { usePayments } from "@/hooks/usePayments";
 
 // Composant pour afficher le badge de statut
 const StatusBadge = ({ status }: { status: string }) => {
@@ -49,14 +50,8 @@ export function TransactionsPage() {
   const navigate = useNavigate();
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   
-  // Récupérer toutes les transactions sans pagination pour le regroupement
-  const { data: allPayments, isLoading } = useQuery({
-    queryKey: ['payments'],
-    queryFn: async () => {
-      const result = await paymentService.getPayments(1000, 1); // Récupérer un grand nombre de transactions
-      return result.data;
-    },
-  });
+  // Récupérer toutes les transactions via le hook connecté aux traitements
+  const { payments: allPayments, isLoading } = usePayments();
 
   // Grouper les transactions par patient
   const patientTransactions = allPayments?.reduce<PatientTransaction[]>((acc, payment) => {
@@ -130,21 +125,13 @@ export function TransactionsPage() {
     );
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col space-y-4 md:flex-row md:items-center md:justify-between md:space-y-0">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Transactions</h2>
           <p className="text-sm text-muted-foreground">
-            Liste des paiements groupés par patient
+            Liste des paiements groupés par patient • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -152,9 +139,9 @@ export function TransactionsPage() {
             <Download className="mr-2 h-4 w-4" />
             Exporter
           </Button>
-          <Button onClick={() => navigate('/payments/transactions/new')}>
+          <Button onClick={() => navigate('/patients')}>
             <Plus className="mr-2 h-4 w-4" />
-            Nouveau paiement
+            Voir les patients
           </Button>
         </div>
       </div>
@@ -196,7 +183,7 @@ export function TransactionsPage() {
                 {patientTransactions.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                      Aucune transaction trouvée
+                      Aucun traitement facturé trouvé. Les transactions apparaîtront automatiquement après ajout de traitements avec prix.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -255,26 +242,33 @@ export function TransactionsPage() {
                                   <div key={`payment-${payment.id}`} className="border rounded-lg p-3">
                                     <div className="flex justify-between items-start">
                                       <div>
-                                        <p className="font-medium capitalize">{payment.type}</p>
+                                        <p className="font-medium capitalize">
+                                          {payment.type === 'treatment' ? 'Traitement dentaire' : payment.type}
+                                        </p>
                                         <p className="text-sm text-muted-foreground">
                                           {formatDate(payment.date)}
                                         </p>
+                                        {payment.notes && (
+                                          <p className="text-sm mt-1 text-blue-600 font-medium">
+                                            {payment.notes}
+                                          </p>
+                                        )}
                                       </div>
                                       <div className="text-right">
                                         <p className="font-medium">{formatAmount(payment.amount)}</p>
                                         {payment.paidAmount !== undefined && payment.paidAmount > 0 && (
-                                          <p className="text-sm">
+                                          <p className="text-sm text-green-600">
                                             Payé: {formatAmount(payment.paidAmount)}
+                                          </p>
+                                        )}
+                                        {payment.remainingAmount > 0 && (
+                                          <p className="text-sm text-orange-600">
+                                            Reste: {formatAmount(payment.remainingAmount)}
                                           </p>
                                         )}
                                         <StatusBadge status={payment.status} />
                                       </div>
                                     </div>
-                                    {payment.notes && (
-                                      <p className="text-sm mt-2 text-muted-foreground">
-                                        {payment.notes}
-                                      </p>
-                                    )}
                                   </div>
                                 ))}
                               </div>

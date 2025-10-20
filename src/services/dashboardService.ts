@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 export interface DashboardStats {
   totalPatients: number;
@@ -11,77 +11,143 @@ export interface DashboardStats {
 
 export const fetchDashboardStats = async (): Promise<DashboardStats> => {
   try {
-    // Récupérer le nombre total de patients
-    const { count: totalPatients } = await supabase
-      .from('patients')
-      .select('*', { count: 'exact', head: true });
+    // Dates utiles
+    const now = new Date();
+    const todayStr = new Date(Date.now() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+    const firstDayOfMonthStr = new Date(now.getFullYear(), now.getMonth(), 1)
+      .toISOString()
+      .split('T')[0];
 
-    // Récupérer le nombre de patients du mois en cours
-    const currentDate = new Date();
-    const firstDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).toISOString();
-    
-    const { count: monthlyPatients } = await supabase
-      .from('patients')
-      .select('*', { count: 'exact', head: true })
-      .gte('created_at', firstDayOfMonth);
+    // Charger les datasets nécessaires avec gestion d'erreur individuelle
+    let patients: any[] = [];
+    let appointments: any[] = [];
 
-    // Récupérer les rendez-vous confirmés d'aujourd'hui
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    try {
+      patients = await fetchJson<any[]>(`/api/patients`) || [];
+    } catch (error) {
+      console.log('Erreur lors du chargement des patients pour le dashboard:', error);
+      patients = [];
+    }
 
-    const { count: confirmedAppointments } = await supabase
-      .from('appointments')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'confirmed')
-      .eq('date', today.toISOString().split('T')[0]);
+    try {
+      appointments = await fetchJson<any[]>(`/api/appointments?date=${todayStr}`) || [];
+    } catch (error) {
+      console.log('Erreur lors du chargement des rendez-vous pour le dashboard:', error);
+      appointments = [];
+    }
 
-    // Récupérer les statistiques financières
-    const { data: todayPayments } = await supabase
-      .from('payments')
-      .select('total_amount')
-      .gte('date', today.toISOString().split('T')[0])
-      .lt('date', tomorrow.toISOString().split('T')[0]);
+    // Patients
+    const totalPatients = patients.length;
+    const monthlyPatients = patients.filter((p) => {
+      try {
+        const created = p.created_at ? String(p.created_at) : '';
+        return created.split('T')[0] >= firstDayOfMonthStr;
+      } catch {
+        return false;
+      }
+    }).length;
 
-    const { data: monthlyPayments } = await supabase
-      .from('payments')
-      .select('total_amount')
-      .gte('date', firstDayOfMonth.split('T')[0]);
+    // Rendez-vous confirmés aujourd'hui
+    const confirmedAppointments = appointments.filter((a) => {
+      try {
+        return a.status === 'confirmed';
+      } catch {
+        return false;
+      }
+    }).length;
 
-    const { data: pendingPayments } = await supabase
-      .from('payments')
-      .select('total_amount, paid_amount')
-      .or('status.eq.pending,status.eq.partially_paid');
+    // Récupérer les paiements via les traitements de tous les patients
+    let allTreatments: any[] = [];
+    try {
+      for (const patient of patients || []) {
+        try {
+          const treatmentsData = await fetchJson<any[]>(`/api/treatments?patientId=${patient.id}`);
+          const treatmentsWithPrice = (treatmentsData || []).filter(t => t.price && Number(t.price) > 0);
+          allTreatments.push(...treatmentsWithPrice);
+        } catch (e) {
+          // Ignorer les erreurs pour les patients sans traitements
+        }
+      }
+    } catch (error) {
+      console.log('Erreur lors de la récupération des traitements pour le dashboard');
+    }
 
-    // Fonction utilitaire pour convertir en nombre
-    const toNumber = (value: any): number => {
-      if (typeof value === 'number') return value;
-      if (typeof value === 'string') return parseFloat(value) || 0;
-      return 0;
+    // Paiements avec gestion d'erreur
+    const toNumber = (v: any) => {
+      try {
+        return typeof v === 'number' ? v : parseFloat(String(v ?? '0')) || 0;
+      } catch {
+        return 0;
+      }
     };
 
-    // Calculer les totaux
-    const todayRevenue = todayPayments?.reduce((sum, payment) => sum + toNumber(payment.total_amount), 0) || 0;
-    const monthlyRevenue = monthlyPayments?.reduce((sum, payment) => sum + toNumber(payment.total_amount), 0) || 0;
-    const pendingAmount = pendingPayments?.reduce((sum, payment) => {
-      const total = toNumber(payment.total_amount);
-      const paid = toNumber(payment.paid_amount);
-      const remaining = total - paid;
-      return sum + (remaining > 0 ? remaining : 0);
-    }, 0) || 0;
+    let todayRevenue = 0;
+    let monthlyRevenue = 0;
+    let pendingPayments = 0;
+
+    try {
+      todayRevenue = allTreatments
+        .filter((p) => {
+          try {
+            return String(p.treatment_date || p.date || '').split('T')[0] === todayStr;
+          } catch {
+            return false;
+          }
+        })
+        .reduce((sum, p) => sum + toNumber(p.price), 0);
+
+      monthlyRevenue = allTreatments
+        .filter((p) => {
+          try {
+            return String(p.treatment_date || p.date || '').split('T')[0] >= firstDayOfMonthStr;
+          } catch {
+            return false;
+          }
+        })
+        .reduce((sum, p) => sum + toNumber(p.price), 0);
+
+      pendingPayments = allTreatments
+        .filter((p) => {
+          try {
+            return p.status !== 'paid';
+          } catch {
+            return true;
+          }
+        })
+        .reduce((sum, p) => {
+          try {
+            const total = toNumber(p.price);
+            const paid = toNumber(p.amount_paid);
+            const remaining = total - paid;
+            return sum + (remaining > 0 ? remaining : 0);
+          } catch {
+            return sum;
+          }
+        }, 0);
+    } catch (error) {
+      console.log('Erreur lors du calcul des statistiques financières:', error);
+    }
 
     return {
-      totalPatients: totalPatients || 0,
-      monthlyPatients: monthlyPatients || 0,
-      confirmedAppointments: confirmedAppointments || 0,
+      totalPatients,
+      monthlyPatients,
+      confirmedAppointments,
       todayRevenue,
-      pendingPayments: pendingAmount,
-      monthlyRevenue
+      pendingPayments,
+      monthlyRevenue,
     };
   } catch (error) {
     console.error('Erreur lors de la récupération des statistiques du tableau de bord:', error);
-    throw error;
+    
+    // Retourner des valeurs par défaut au lieu de planter
+    return {
+      totalPatients: 0,
+      monthlyPatients: 0,
+      confirmedAppointments: 0,
+      todayRevenue: 0,
+      pendingPayments: 0,
+      monthlyRevenue: 0,
+    };
   }
 };
 

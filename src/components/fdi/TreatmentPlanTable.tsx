@@ -46,7 +46,6 @@ export const TreatmentPlanTable = ({ diagnoses, onDelete, onEdit, customPrices }
             <TableHead className="font-semibold text-gray-900">Diagnostic</TableHead>
             <TableHead className="font-semibold text-gray-900">Traitements</TableHead>
             <TableHead className="w-32 font-semibold text-gray-900">Priorité</TableHead>
-            <TableHead className="w-32 font-semibold text-gray-900">Coût</TableHead>
             <TableHead className="w-36 font-semibold text-gray-900">Date</TableHead>
             <TableHead className="w-24"></TableHead>
           </TableRow>
@@ -55,9 +54,15 @@ export const TreatmentPlanTable = ({ diagnoses, onDelete, onEdit, customPrices }
           {diagnoses.map((diagnosis) => (
             <TableRow key={diagnosis.id}>
               <TableCell className="py-4 font-semibold text-gray-900">
-                <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 text-blue-800 text-sm font-bold">
-                  {diagnosis.toothNumber}
-                </span>
+                {diagnosis.toothNumber === "N" ? (
+                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-purple-100 text-purple-800 text-sm font-bold">
+                    N
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 text-blue-800 text-sm font-bold">
+                    {diagnosis.toothNumber}
+                  </span>
+                )}
               </TableCell>
               <TableCell className="py-4">
                 <span className="text-gray-900 font-medium">{diagnosis.diagnosis}</span>
@@ -83,9 +88,6 @@ export const TreatmentPlanTable = ({ diagnoses, onDelete, onEdit, customPrices }
                 <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getPriorityColor(diagnosis.priority)}`}>
                   {getPriorityLabel(diagnosis.priority)}
                 </span>
-              </TableCell>
-              <TableCell className="py-4 font-semibold text-gray-900">
-                <div className="text-lg">{diagnosis.cost} DHS</div>
               </TableCell>
               <TableCell className="py-4 text-gray-700">
                 {diagnosis.date ? new Date(diagnosis.date).toLocaleDateString('fr-FR', {
@@ -125,9 +127,6 @@ export const TreatmentPlanTable = ({ diagnoses, onDelete, onEdit, customPrices }
       <div className="border-t px-4 py-3 flex justify-between items-center bg-muted/50">
         <div className="text-sm text-muted-foreground">
           {diagnoses.length} diagnostic(s)
-        </div>
-        <div className="font-medium">
-          Total : {diagnoses.reduce((sum, d) => sum + d.cost, 0)} DHS
         </div>
       </div>
     </div>

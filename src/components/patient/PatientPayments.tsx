@@ -109,7 +109,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
     fetchPatient();
   }, [patientId]);
   
-  // Données locales de paiements via API
+  // Données locales de paiements via API des traitements
   type PaymentUI = {
     id: string;
     amount: number;
@@ -118,26 +118,55 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
     type: 'consultation' | 'treatment' | 'other' | string;
     notes?: string;
     date: string;
+    treatmentType?: string;
+    toothNumber?: string;
   };
   const [payments, setPayments] = useState<PaymentUI[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const refetch = async () => {
     try {
       setIsLoading(true);
-      const data = await fetchJson<any[]>(`/api/payments?patientId=${patientId}`);
-      const mapped: PaymentUI[] = (data || []).map(p => ({
-        id: p.id,
-        amount: Number(p.total_amount ?? 0),
-        paidAmount: Number(p.paid_amount ?? 0),
-        status: p.status,
-        type: p.type,
-        notes: p.notes ?? '',
-        date: p.date,
+      
+      // Récupérer les traitements avec prix pour ce patient
+      const treatmentsData = await fetchJson<any[]>(`/api/treatments?patientId=${patientId}`);
+      const treatmentsWithPrice = (treatmentsData || []).filter(t => t.price && Number(t.price) > 0);
+      
+      // Convertir les traitements en format de paiements
+      const treatmentPayments: PaymentUI[] = treatmentsWithPrice.map(t => ({
+        id: t.id,
+        amount: Number(t.price) || 0,
+        paidAmount: Number(t.amount_paid) || 0,
+        status: t.status || 'pending',
+        type: 'treatment',
+        notes: `Dent ${t.tooth_number} • ${t.treatment_type}${t.notes ? ` • ${t.notes}` : ''}`,
+        date: t.treatment_date || t.created_at || new Date().toISOString(),
+        treatmentType: t.treatment_type,
+        toothNumber: t.tooth_number
       }));
-      setPayments(mapped);
+      
+      // Récupérer aussi les paiements manuels s'il y en a
+      try {
+        const paymentsData = await fetchJson<any[]>(`/api/payments?patientId=${patientId}`);
+        const manualPayments: PaymentUI[] = (paymentsData || []).map(p => ({
+          id: `payment-${p.id}`,
+          amount: Number(p.total_amount ?? 0),
+          paidAmount: Number(p.paid_amount ?? 0),
+          status: p.status,
+          type: p.type,
+          notes: p.notes ?? '',
+          date: p.date,
+        }));
+        
+        // Combiner les deux types de paiements
+        setPayments([...treatmentPayments, ...manualPayments]);
+      } catch (e) {
+        // Si l'API des paiements échoue, utiliser seulement les traitements
+        setPayments(treatmentPayments);
+      }
+      
     } catch (e) {
-      // log puis montrer vide
-      // console.error(e);
+      console.error('Erreur lors du chargement des données de paiement:', e);
+      setPayments([]);
     } finally {
       setIsLoading(false);
     }
@@ -215,7 +244,15 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
       toast.success("Paiement enregistré avec succès");
       setShowForm(false);
       form.reset();
+      
+      // Rafraîchir les données (incluant traitements + paiements manuels)
       refetch();
+      
+      // Invalider le cache du tableau de bord pour refléter immédiatement l'action
+      queryClient.invalidateQueries({ queryKey: ['todayTasks'] });
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['recentActivities'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
     } catch (error) {
       console.error("Erreur lors de l'ajout du paiement:", error);
       toast.error("Une erreur est survenue lors de l'enregistrement du paiement");
@@ -240,6 +277,14 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
   // Calculer le reste à payer pour chaque paiement
   const calculateRemainingAmount = (payment: PaymentUI) => {
     return payment.amount - (payment.paidAmount || 0);
+  };
+
+  // Calculer le statut basé sur les montants
+  const calculateStatus = (payment: PaymentUI) => {
+    const remainingAmount = calculateRemainingAmount(payment);
+    if (remainingAmount <= 0) return 'paid';
+    if (payment.paidAmount && payment.paidAmount > 0) return 'partially_paid';
+    return 'pending';
   };
 
   // Filtrer les paiements par terme de recherche
@@ -429,7 +474,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
         <div>
           <h3 className="text-lg font-medium">Historique des paiements</h3>
           <p className="text-sm text-muted-foreground">
-            {payments.length} paiements au total
+            {payments.length} paiements au total • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -504,15 +549,13 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
                 <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                   {searchTerm ? 
                     "Aucun paiement ne correspond à votre recherche" : 
-                    "Aucun paiement enregistré pour ce patient"}
+                    "Aucun traitement facturé trouvé pour ce patient"}
                 </TableCell>
               </TableRow>
             ) : (
               filteredPayments.map((payment) => {
                 const remainingAmount = calculateRemainingAmount(payment);
-                const status = remainingAmount === 0 ? 'paid' : 
-                               (payment.paidAmount && payment.paidAmount > 0) ? 'partially_paid' : 
-                               payment.status;
+                const status = calculateStatus(payment);
                 
                 return (
                   <TableRow key={payment.id}>
@@ -534,13 +577,25 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
                       {payment.notes || 'Aucune note'}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/payments/transactions/${payment.id}`)}
-                      >
-                        Détails
-                      </Button>
+                      {payment.type === 'treatment' ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            toast.info('Modification disponible dans l\'onglet Traitements & Facturation');
+                          }}
+                        >
+                          Voir traitement
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => navigate(`/payments/transactions/${payment.id}`)}
+                        >
+                          Détails
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

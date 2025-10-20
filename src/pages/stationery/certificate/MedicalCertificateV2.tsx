@@ -4,13 +4,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { usePatients } from '@/hooks/usePatients';
+import { usePatients, useAddPatient, useDeletePatient } from '@/hooks/usePatients';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { ChevronDown, Printer, ArrowLeft, User, Calendar as CalendarIcon } from 'lucide-react';
+import { ChevronDown, Printer, ArrowLeft, User, Calendar as CalendarIcon, UserPlus, Trash2 } from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -40,8 +40,24 @@ export function MedicalCertificateV2() {
   const [startDate2, setStartDate2] = useState<Date>();
   const [endDate2, setEndDate2] = useState<Date>();
   const [notes, setNotes] = useState('');
+  const [certificateType, setCertificateType] = useState<'arrete' | 'aptitude' | 'scolarite'>('arrete');
+  const [includeSignature, setIncludeSignature] = useState(true);
+  const [place, setPlace] = useState('Agadir');
+  const [activity, setActivity] = useState('');
   
   const { data: patients = [], isLoading } = usePatients();
+  const addPatient = useAddPatient();
+  const deletePatient = useDeletePatient();
+  
+  // États pour le formulaire d'ajout de patient
+  const [showAddPatientForm, setShowAddPatientForm] = useState(false);
+  const [newPatientForm, setNewPatientForm] = useState({
+    first_name: '',
+    last_name: '',
+    date_of_birth: '',
+    address: '',
+    phone: ''
+  });
   const printRef = useRef<HTMLDivElement>(null);
 
   const filteredPatients = patients.filter(patient => 
@@ -52,6 +68,47 @@ export function MedicalCertificateV2() {
   const handlePatientSelect = (patient: Patient) => {
     setSelectedPatient(patient);
     setIsPatientListOpen(false);
+  };
+
+  // Fonction pour ajouter un nouveau patient
+  const handleAddNewPatient = async () => {
+    if (!newPatientForm.first_name || !newPatientForm.last_name) {
+      alert('Le prénom et le nom sont obligatoires');
+      return;
+    }
+
+    try {
+      const newPatient = await addPatient.mutateAsync(newPatientForm);
+      setSelectedPatient(newPatient);
+      setShowAddPatientForm(false);
+      setNewPatientForm({
+        first_name: '',
+        last_name: '',
+        date_of_birth: '',
+        address: '',
+        phone: ''
+      });
+    } catch (error) {
+      console.error('Erreur lors de l\'ajout du patient:', error);
+      alert('Erreur lors de l\'ajout du patient');
+    }
+  };
+
+  // Fonction pour supprimer un patient
+  const handleDeletePatient = async (patientId: string) => {
+    if (!confirm('Êtes-vous sûr de vouloir supprimer ce patient ?')) {
+      return;
+    }
+
+    try {
+      await deletePatient.mutateAsync(patientId);
+      if (selectedPatient?.id === patientId) {
+        setSelectedPatient(null);
+      }
+    } catch (error) {
+      console.error('Erreur lors de la suppression du patient:', error);
+      alert('Erreur lors de la suppression du patient');
+    }
   };
 
   const handlePrint = () => {
@@ -417,7 +474,91 @@ export function MedicalCertificateV2() {
 
       <div className="space-y-6">
         <div className="space-y-2">
-          <Label>Patient</Label>
+          <div className="flex items-center justify-between">
+            <Label>Patient</Label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAddPatientForm(!showAddPatientForm)}
+              className="h-8"
+            >
+              <UserPlus className="h-4 w-4 mr-1" />
+              Nouveau
+            </Button>
+          </div>
+          
+          {showAddPatientForm && (
+            <div className="border rounded-lg p-4 space-y-3 bg-gray-50">
+              <h3 className="font-medium text-gray-800">Ajouter un nouveau patient</h3>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs">Prénom *</Label>
+                  <Input
+                    placeholder="Prénom"
+                    value={newPatientForm.first_name}
+                    onChange={(e) => setNewPatientForm({...newPatientForm, first_name: e.target.value})}
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Nom *</Label>
+                  <Input
+                    placeholder="Nom"
+                    value={newPatientForm.last_name}
+                    onChange={(e) => setNewPatientForm({...newPatientForm, last_name: e.target.value})}
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Date de naissance</Label>
+                  <Input
+                    type="date"
+                    value={newPatientForm.date_of_birth}
+                    onChange={(e) => setNewPatientForm({...newPatientForm, date_of_birth: e.target.value})}
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Téléphone</Label>
+                  <Input
+                    placeholder="Téléphone"
+                    value={newPatientForm.phone}
+                    onChange={(e) => setNewPatientForm({...newPatientForm, phone: e.target.value})}
+                    className="h-9"
+                  />
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs">Adresse</Label>
+                <Input
+                  placeholder="Adresse complète"
+                  value={newPatientForm.address}
+                  onChange={(e) => setNewPatientForm({...newPatientForm, address: e.target.value})}
+                  className="h-9"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <Button
+                  type="button"
+                  onClick={handleAddNewPatient}
+                  disabled={addPatient.isPending}
+                  className="flex-1 h-9"
+                >
+                  {addPatient.isPending ? 'Ajout...' : 'Ajouter'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowAddPatientForm(false)}
+                  className="h-9"
+                >
+                  Annuler
+                </Button>
+              </div>
+            </div>
+          )}
+          
           <Popover open={isPatientListOpen} onOpenChange={setIsPatientListOpen}>
             <PopoverTrigger asChild>
               <Button
@@ -454,11 +595,26 @@ export function MedicalCertificateV2() {
                           setIsPatientListOpen(false);
                         }}
                       >
-                        <div className="flex flex-col">
-                          <span className="font-medium">{p.first_name} {p.last_name.toUpperCase()}</span>
-                          <span className="text-xs text-gray-500">
-                            {p.phone || 'Sans téléphone'}{p.date_of_birth ? ` • Né(e) le ${new Date(p.date_of_birth).toLocaleDateString('fr-FR')}` : ''}
-                          </span>
+                        <div className="flex items-center justify-between w-full">
+                          <div className="flex flex-col flex-1">
+                            <span className="font-medium">{p.first_name} {p.last_name.toUpperCase()}</span>
+                            <span className="text-xs text-gray-500">
+                              {p.phone || 'Sans téléphone'}{p.date_of_birth ? ` • Né(e) le ${new Date(p.date_of_birth).toLocaleDateString('fr-FR')}` : ''}
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeletePatient(p.id);
+                            }}
+                            disabled={deletePatient.isPending}
+                            className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
                       </CommandItem>
                     ))}
@@ -467,6 +623,33 @@ export function MedicalCertificateV2() {
               </Command>
             </PopoverContent>
           </Popover>
+        </div>
+        {/* Type de certificat et options */}
+        <div className="space-y-4 no-print">
+          <div className="space-y-2">
+            <Label>Type de certificat</Label>
+            <div className="flex gap-2">
+              <Button type="button" variant={certificateType === 'arrete' ? 'default' : 'outline'} onClick={() => setCertificateType('arrete')}>Arrêt de travail</Button>
+              <Button type="button" variant={certificateType === 'aptitude' ? 'default' : 'outline'} onClick={() => setCertificateType('aptitude')}>Aptitude</Button>
+              <Button type="button" variant={certificateType === 'scolarite' ? 'default' : 'outline'} onClick={() => setCertificateType('scolarite')}>Absence scolaire</Button>
+            </div>
+          </div>
+          {certificateType === 'aptitude' && (
+            <div className="space-y-2">
+              <Label>Activité/Objet</Label>
+              <Input value={activity} onChange={(e) => setActivity(e.currentTarget.value)} placeholder="Ex: pratique sportive, reprise du travail, concours..." />
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-2">
+              <Label>Lieu (Fait à)</Label>
+              <Input value={place} onChange={(e) => setPlace(e.currentTarget.value)} />
+            </div>
+            <div className="space-y-2 flex items-end gap-2">
+              <input id="sig_toggle" type="checkbox" checked={includeSignature} onChange={(e) => setIncludeSignature(e.currentTarget.checked)} className="h-4 w-4" />
+              <Label htmlFor="sig_toggle" className="cursor-pointer">Inclure la signature</Label>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1110,60 +1293,92 @@ export function MedicalCertificateV2() {
                   </div>
                 </div>
 
-                <div className="medical-info">
-                  <h3>ARRÊT DE TRAVAIL</h3>
-                  
-                  <div className="medical-section">
-                    {(startDate1 && endDate1) ? (
-                      <div className="medical-item">
-                        <div className="medical-duration">
-                          <span className="duration-label">Durée :</span>
-                          <span className="duration-value">{calculateDays(startDate1, endDate1)} jour(s)</span>
-                        </div>
-                        <div className="medical-dates">
-                          <div className="date-range">
-                            <span className="date-label">Du :</span>
-                            <span className="date-value">{formatDate(startDate1)}</span>
+                {certificateType === 'arrete' ? (
+                  <div className="medical-info">
+                    <h3>ARRÊT DE TRAVAIL</h3>
+                    <div className="medical-section">
+                      {(startDate1 && endDate1) ? (
+                        <div className="medical-item">
+                          <div className="medical-duration">
+                            <span className="duration-label">Durée :</span>
+                            <span className="duration-value">{calculateDays(startDate1, endDate1)} jour(s)</span>
                           </div>
-                          <div className="date-range">
-                            <span className="date-label">Au :</span>
-                            <span className="date-value">{formatDate(endDate1)}</span>
+                          <div className="medical-dates">
+                            <div className="date-range">
+                              <span className="date-label">Du :</span>
+                              <span className="date-value">{formatDate(startDate1)}</span>
+                            </div>
+                            <div className="date-range">
+                              <span className="date-label">Au :</span>
+                              <span className="date-value">{formatDate(endDate1)}</span>
+                            </div>
+                          </div>
+                          <div className="medical-note">
+                            <span className="note">(sauf complications)</span>
                           </div>
                         </div>
-                        <div className="medical-note">
-                          <span className="note">(sauf complications)</span>
+                      ) : (
+                        <div className="no-dates">Aucune période d'arrêt de travail spécifiée</div>
+                      )}
+                    </div>
+                    {(startDate2 && endDate2) && (
+                      <div className="medical-section">
+                        <h4>Prolongation</h4>
+                        <div className="medical-item">
+                          <div className="medical-duration">
+                            <span className="duration-label">Durée :</span>
+                            <span className="duration-value">{calculateDays(startDate2, endDate2)} jour(s)</span>
+                          </div>
+                          <div className="medical-dates">
+                            <div className="date-range">
+                              <span className="date-label">Du :</span>
+                              <span className="date-value">{formatDate(startDate2)}</span>
+                            </div>
+                            <div className="date-range">
+                              <span className="date-label">Au :</span>
+                              <span className="date-value">{formatDate(endDate2)}</span>
+                            </div>
+                          </div>
+                          <div className="medical-note">
+                            <span className="note">(sauf complications)</span>
+                          </div>
                         </div>
                       </div>
-                    ) : (
-                      <div className="no-dates">Aucune période d'arrêt de travail spécifiée</div>
                     )}
                   </div>
-                    
-                  {(startDate2 && endDate2) && (
+                ) : certificateType === 'aptitude' ? (
+                  <div className="medical-info">
+                    <h3>APTITUDE</h3>
                     <div className="medical-section">
-                      <h4>Prolongation</h4>
                       <div className="medical-item">
-                        <div className="medical-duration">
-                          <span className="duration-label">Durée :</span>
-                          <span className="duration-value">{calculateDays(startDate2, endDate2)} jour(s)</span>
-                        </div>
-                        <div className="medical-dates">
-                          <div className="date-range">
-                            <span className="date-label">Du :</span>
-                            <span className="date-value">{formatDate(startDate2)}</span>
-                          </div>
-                          <div className="date-range">
-                            <span className="date-label">Au :</span>
-                            <span className="date-value">{formatDate(endDate2)}</span>
-                          </div>
-                        </div>
-                        <div className="medical-note">
-                          <span className="note">(sauf complications)</span>
-                        </div>
+                        <p>Certifie que {selectedPatient ? `${selectedPatient.last_name} ${selectedPatient.first_name}` : 'le patient susnommé'} est apte à {activity || '____________________'}.</p>
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="medical-info">
+                    <h3>ABSENCE SCOLAIRE</h3>
+                    <div className="medical-section">
+                      {(startDate1 && endDate1) ? (
+                        <div className="medical-item">
+                          <div className="medical-dates">
+                            <div className="date-range">
+                              <span className="date-label">Du :</span>
+                              <span className="date-value">{formatDate(startDate1)}</span>
+                            </div>
+                            <div className="date-range">
+                              <span className="date-label">Au :</span>
+                              <span className="date-value">{formatDate(endDate1)}</span>
+                            </div>
+                          </div>
+                          <p className="medical-note">Certifie l'absence pour raison médicale.</p>
+                        </div>
+                      ) : (
+                        <div className="no-dates">Précisez la période d'absence (Du/Au)</div>
+                      )}
+                    </div>
+                  </div>
+                )}
                 
                 {notes && (
                   <div className="observations mt-8">
@@ -1175,16 +1390,18 @@ export function MedicalCertificateV2() {
                     </div>
                   </div>
                 )}  
-                    <div className="text-center w-1/2">
-                      <div className="inline-block border-t border-gray-400 w-32 mt-2"></div>
-                      <p className="text-sm text-gray-600">Signature et cachet du médecin</p>
-                    </div>
+                    {includeSignature && (
+                      <div className="text-center w-1/2">
+                        <div className="inline-block border-t border-gray-400 w-32 mt-2"></div>
+                        <p className="text-sm text-gray-600">Signature et cachet du médecin</p>
+                      </div>
+                    )}
                   </div>
                 </div>
                 
                 <div className="mt-8 pt-4 border-t text-center">
                   <p className="text-xs text-gray-500">
-                    Fait à Agadir, le {format(new Date(), 'dd/MM/yyyy')}
+                    Fait à {place}, le {format(new Date(), 'dd/MM/yyyy')}
                   </p>
                 </div>
                 

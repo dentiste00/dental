@@ -27,6 +27,7 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
   const [absentTeeth, setAbsentTeeth] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDiagnosisForm, setShowDiagnosisForm] = useState(false);
+  const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
 
   const teeth = patientType === 'adult' ? ADULT_TEETH : CHILD_TEETH;
 
@@ -83,17 +84,60 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
       setSelectedTeeth([tooth]);
       setShowDiagnosisForm(true);
       setEditingDiagnosis(null);
-    } else {
-      // Sélection/désélection normale
-      setCurrentTooth(tooth);
-      setShowDiagnosisForm(true);
+    } else if (isMultiSelectMode) {
+      // Mode multi-sélection : ajouter/retirer la dent de la sélection
       setSelectedTeeth(prev => 
         prev.includes(tooth) 
           ? prev.filter(t => t !== tooth)
           : [...prev, tooth]
       );
+    } else {
+      // Sélection normale : ouvrir le formulaire pour une dent
+      setCurrentTooth(tooth);
+      setShowDiagnosisForm(true);
+      setSelectedTeeth([tooth]);
+      setEditingDiagnosis(null);
     }
   };
+
+  // Fonction pour activer/désactiver le mode multi-sélection
+  const toggleMultiSelectMode = () => {
+    setIsMultiSelectMode(!isMultiSelectMode);
+    if (isMultiSelectMode) {
+      // Désactiver le mode multi-sélection : vider la sélection
+      setSelectedTeeth([]);
+    }
+  };
+
+  // Gestionnaire de clic global pour désélectionner les dents
+  useEffect(() => {
+    const handleGlobalClick = (event: MouseEvent) => {
+      // Vérifier si le clic est à l'extérieur des dents et boutons
+      const target = event.target as HTMLElement;
+      const isToothButton = target.closest('button[class*="w-10 h-10 rounded-full"]');
+      const isMultiButton = target.closest('button[class*="text-orange-700"]') || target.closest('button[class*="bg-orange-600"]');
+      const isGeneralButton = target.closest('button[class*="text-purple-700"]');
+      const isDialogArea = target.closest('[role="dialog"]') || target.closest('.fixed.inset-0');
+      const isCancelButton = target.closest('button[class*="text-orange-600"]');
+      
+      if (!isToothButton && !isMultiButton && !isGeneralButton && !isDialogArea && !isCancelButton && isMultiSelectMode) {
+        setSelectedTeeth([]);
+        setIsMultiSelectMode(false);
+      }
+    };
+
+    document.addEventListener('click', handleGlobalClick);
+    return () => {
+      document.removeEventListener('click', handleGlobalClick);
+    };
+  }, [isMultiSelectMode]);
+
+  // Désactiver le mode multi-sélection si toutes les dents sont désélectionnées
+  useEffect(() => {
+    if (isMultiSelectMode && selectedTeeth.length === 0) {
+      // Garde le mode actif mais vide pour permettre la sélection
+    }
+  }, [selectedTeeth.length, isMultiSelectMode]);
 
   const handleEditDiagnosis = (diagnosis: ToothDiagnosis) => {
     setEditingDiagnosis(diagnosis);
@@ -108,49 +152,21 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
     if (!currentTooth) return;
     
     try {
-      const newDiagnosis: Omit<ToothDiagnosis, 'id' | 'date'> = {
-        toothNumber: currentTooth,
-        toothType: getToothType(currentTooth, patientType),
-        position: getToothPosition(currentTooth),
-        diagnosis,
-        treatments: treatments.map(t => t.name),
-        duration: treatments.reduce((sum, t) => sum + t.duration, 0),
-        priority,
-        cost: treatments.reduce((sum, t) => sum + t.price, 0),
-        notes
-      };
-
-      if (editingDiagnosis) {
-        // Mise à jour via API
-        await fetchJson(`/api/fdi/${editingDiagnosis.id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            tooth_number: newDiagnosis.toothNumber,
-            tooth_type: newDiagnosis.toothType,
-            position: newDiagnosis.position,
-            diagnosis: newDiagnosis.diagnosis,
-            treatments: newDiagnosis.treatments,
-            duration: newDiagnosis.duration,
-            priority: newDiagnosis.priority,
-            cost: newDiagnosis.cost,
-            notes: newDiagnosis.notes,
-            date: editingDiagnosis.date,
-          })
-        });
-
-        const updatedDiagnosis: ToothDiagnosis = {
-          ...newDiagnosis,
-          id: editingDiagnosis.id,
-          date: editingDiagnosis.date
+      // Traitement général (dent "N") ou multi-dents
+      if (currentTooth === "N") {
+        // Traitement général - créer un seul diagnostic avec dent "N"
+        const newDiagnosis: Omit<ToothDiagnosis, 'id' | 'date'> = {
+          toothNumber: "N",
+          toothType: "Général",
+          position: "Générale",
+          diagnosis,
+          treatments: treatments.map(t => t.name),
+          duration: treatments.reduce((sum, t) => sum + t.duration, 0),
+          priority,
+          cost: treatments.reduce((sum, t) => sum + t.price, 0),
+          notes: `${notes} ${selectedTeeth.length > 0 ? `(Dents concernées: ${selectedTeeth.join(', ')})` : '(Traitement général)'}`
         };
 
-        setDiagnoses(prev => 
-          prev.map(d => d.id === editingDiagnosis.id ? updatedDiagnosis : d)
-        );
-        
-        toast.success('Diagnostic mis à jour avec succès');
-      } else {
-        // Création via API
         const created = await fetchJson<any>(`/api/fdi`, {
           method: 'POST',
           body: JSON.stringify({
@@ -174,14 +190,129 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
         };
 
         setDiagnoses(prev => [...prev, savedDiagnosis]);
-        setSelectedTeeth(prev => prev.filter(t => t !== currentTooth));
+        toast.success('Traitement général enregistré avec succès');
         
-        toast.success('Diagnostic enregistré avec succès');
+      } else if (currentTooth.startsWith("Multi-")) {
+        // Traitement multi-dents - créer un diagnostic pour chaque dent sélectionnée
+        const treatmentName = treatments.map(t => t.name).join(', ');
+        const treatmentsByTooth = treatments.length > 0 ? treatments : [];
+        
+        for (const toothNumber of selectedTeeth) {
+          const newDiagnosis: Omit<ToothDiagnosis, 'id' | 'date'> = {
+            toothNumber: toothNumber,
+            toothType: getToothType(toothNumber, patientType),
+            position: getToothPosition(toothNumber),
+            diagnosis,
+            treatments: treatmentsByTooth.map(t => t.name),
+            duration: treatmentsByTooth.reduce((sum, t) => sum + t.duration, 0),
+            priority,
+            cost: treatmentsByTooth.reduce((sum, t) => sum + t.price, 0),
+            notes: `${notes} (Multi-dents: ${treatmentName})`
+          };
+
+          const created = await fetchJson<any>(`/api/fdi`, {
+            method: 'POST',
+            body: JSON.stringify({
+              patient_id: patientId,
+              tooth_number: newDiagnosis.toothNumber,
+              tooth_type: newDiagnosis.toothType,
+              position: newDiagnosis.position,
+              diagnosis: newDiagnosis.diagnosis,
+              treatments: newDiagnosis.treatments,
+              duration: newDiagnosis.duration,
+              priority: newDiagnosis.priority,
+              cost: newDiagnosis.cost,
+              notes: newDiagnosis.notes
+            })
+          });
+
+          const savedDiagnosis: ToothDiagnosis = {
+            ...newDiagnosis,
+            id: created.id,
+            date: created.date || new Date().toISOString()
+          };
+
+          setDiagnoses(prev => [...prev, savedDiagnosis]);
+        }
+        
+        toast.success(`Traitement multi-dents appliqué à ${selectedTeeth.length} dents`);
+        
+      } else {
+        // Traitement normal pour une dent spécifique
+        const newDiagnosis: Omit<ToothDiagnosis, 'id' | 'date'> = {
+          toothNumber: currentTooth,
+          toothType: getToothType(currentTooth, patientType),
+          position: getToothPosition(currentTooth),
+          diagnosis,
+          treatments: treatments.map(t => t.name),
+          duration: treatments.reduce((sum, t) => sum + t.duration, 0),
+          priority,
+          cost: treatments.reduce((sum, t) => sum + t.price, 0),
+          notes
+        };
+
+        if (editingDiagnosis) {
+          // Mise à jour via API
+          await fetchJson(`/api/fdi/${editingDiagnosis.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              tooth_number: newDiagnosis.toothNumber,
+              tooth_type: newDiagnosis.toothType,
+              position: newDiagnosis.position,
+              diagnosis: newDiagnosis.diagnosis,
+              treatments: newDiagnosis.treatments,
+              duration: newDiagnosis.duration,
+              priority: newDiagnosis.priority,
+              cost: newDiagnosis.cost,
+              notes: newDiagnosis.notes,
+              date: editingDiagnosis.date,
+            })
+          });
+
+          const updatedDiagnosis: ToothDiagnosis = {
+            ...newDiagnosis,
+            id: editingDiagnosis.id,
+            date: editingDiagnosis.date
+          };
+
+          setDiagnoses(prev => 
+            prev.map(d => d.id === editingDiagnosis.id ? updatedDiagnosis : d)
+          );
+          
+          toast.success('Diagnostic mis à jour avec succès');
+        } else {
+          // Création via API
+          const created = await fetchJson<any>(`/api/fdi`, {
+            method: 'POST',
+            body: JSON.stringify({
+              patient_id: patientId,
+              tooth_number: newDiagnosis.toothNumber,
+              tooth_type: newDiagnosis.toothType,
+              position: newDiagnosis.position,
+              diagnosis: newDiagnosis.diagnosis,
+              treatments: newDiagnosis.treatments,
+              duration: newDiagnosis.duration,
+              priority: newDiagnosis.priority,
+              cost: newDiagnosis.cost,
+              notes: newDiagnosis.notes
+            })
+          });
+
+          const savedDiagnosis: ToothDiagnosis = {
+            ...newDiagnosis,
+            id: created.id,
+            date: created.date || new Date().toISOString()
+          };
+
+          setDiagnoses(prev => [...prev, savedDiagnosis]);
+          toast.success('Diagnostic enregistré avec succès');
+        }
       }
 
       // Réinitialiser les états
       setCurrentTooth(null);
       setEditingDiagnosis(null);
+      setSelectedTeeth([]); // Réinitialiser la sélection après traitement multi-dents
       
       // Appeler la callback si elle existe
       if (onDiagnosisUpdate) onDiagnosisUpdate();
@@ -306,6 +437,76 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
                 Enfant (51-85)
               </TabsTrigger>
             </TabsList>
+            
+            {/* Boutons de traitement spéciaux */}
+            <div className="flex items-center justify-center gap-4 mt-6 mb-4">
+              <Button 
+                variant="outline" 
+                className="flex items-center justify-center gap-2 h-10 text-purple-700 hover:bg-purple-50 border-purple-200"
+                onClick={() => {
+                  setCurrentTooth("N"); // "N" pour traitement général (non spécifique)
+                  setSelectedTeeth([]); // Aucune dent spécifique sélectionnée
+                  setShowDiagnosisForm(true);
+                  setEditingDiagnosis(null);
+                }}
+              >
+                <span className="text-sm font-medium">🦷 Traitement Général</span>
+              </Button>
+
+              <Button 
+                variant={isMultiSelectMode ? "default" : "outline"}
+                className={`flex items-center justify-center gap-2 h-10 transition-colors ${
+                  isMultiSelectMode 
+                    ? "bg-orange-600 hover:bg-orange-700 text-white border-orange-600" 
+                    : "text-orange-700 hover:bg-orange-50 border-orange-200"
+                }`}
+                onClick={() => {
+                  if (isMultiSelectMode && selectedTeeth.length > 1) {
+                    // Si on est en mode multi-sélection et qu'on a plusieurs dents, ouvrir le formulaire
+                    setCurrentTooth(`Multi-${selectedTeeth.length}`);
+                    setShowDiagnosisForm(true);
+                    setEditingDiagnosis(null);
+                    setIsMultiSelectMode(false);
+                  } else {
+                    // Sinon, basculer le mode multi-sélection
+                    toggleMultiSelectMode();
+                  }
+                }}
+              >
+                <span className="text-sm font-medium">
+                  🔗 Multi-dents ({selectedTeeth.length})
+                  {isMultiSelectMode && selectedTeeth.length === 0 && " - Sélectionnez des dents"}
+                  {isMultiSelectMode && selectedTeeth.length > 1 && " - Cliquer pour traiter"}
+                </span>
+              </Button>
+            </div>
+            
+            {/* Indicateur du mode multi-sélection */}
+            {isMultiSelectMode && (
+              <div className="mt-4 p-3 bg-orange-100 border border-orange-300 rounded-lg">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-orange-800 font-medium">🔗 Mode Multi-dents activé</span>
+                    <span className="text-orange-600 text-sm">
+                      {selectedTeeth.length === 0 && "Cliquez sur les dents pour les sélectionner"}
+                      {selectedTeeth.length === 1 && "Sélectionnez au moins une autre dent"}
+                      {selectedTeeth.length > 1 && `${selectedTeeth.length} dents sélectionnées - Cliquez sur le bouton Multi-dents pour traiter`}
+                    </span>
+                  </div>
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    onClick={() => {
+                      setIsMultiSelectMode(false);
+                      setSelectedTeeth([]);
+                    }}
+                    className="text-orange-600 hover:text-orange-800 hover:bg-orange-200"
+                  >
+                    ✕ Annuler
+                  </Button>
+                </div>
+              </div>
+            )}
             
             <TabsContent value="adult" className="mt-6 space-y-8">
               {/* Statistiques rapides */}
@@ -444,6 +645,33 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
             </TabsContent>
             
             <TabsContent value="child" className="mt-6 space-y-8">
+              {/* Indicateur du mode multi-sélection pour enfant */}
+              {isMultiSelectMode && (
+                <div className="p-3 bg-orange-100 border border-orange-300 rounded-lg mb-6">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-orange-800 font-medium">🔗 Mode Multi-dents activé</span>
+                      <span className="text-orange-600 text-sm">
+                        {selectedTeeth.length === 0 && "Cliquez sur les dents pour les sélectionner"}
+                        {selectedTeeth.length === 1 && "Sélectionnez au moins une autre dent"}
+                        {selectedTeeth.length > 1 && `${selectedTeeth.length} dents sélectionnées - Cliquez sur le bouton Multi-dents pour traiter`}
+                      </span>
+                    </div>
+                    <Button 
+                      variant="ghost" 
+                      size="sm" 
+                      onClick={() => {
+                        setIsMultiSelectMode(false);
+                        setSelectedTeeth([]);
+                      }}
+                      className="text-orange-600 hover:text-orange-800 hover:bg-orange-200"
+                    >
+                      ✕ Annuler
+                    </Button>
+                  </div>
+                </div>
+              )}
+              
               {/* Statistiques rapides */}
               {diagnoses.length > 0 && (
                 <div className="grid grid-cols-3 gap-4 mb-6">
@@ -589,7 +817,11 @@ export const FdiTreatment = ({ patientId, onDiagnosisUpdate }: FdiTreatmentProps
           <Card className="border-0 shadow-sm">
             <CardHeader className="pb-4">
               <CardTitle className="text-lg font-semibold text-gray-900">
-                {currentTooth 
+                {currentTooth === "N"
+                  ? 'Diagnostic pour traitement général'
+                  : currentTooth && currentTooth.startsWith("Multi-")
+                  ? `Diagnostic multi-dents (${selectedTeeth.length} dents: ${selectedTeeth.join(', ')})`
+                  : currentTooth 
                   ? `Diagnostic pour la dent ${currentTooth}` 
                   : 'Sélectionnez une dent pour ajouter un diagnostic'}
               </CardTitle>

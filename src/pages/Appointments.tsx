@@ -1,15 +1,17 @@
 import { useState, useEffect, useMemo } from "react";
-import { Calendar as CalendarIcon, Clock, Plus, Filter, ChevronLeft, ChevronRight } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Calendar as CalendarIcon, Clock, Plus, Filter, ChevronLeft, ChevronRight, UserPlus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { usePatients, useAddPatient, useDeletePatient } from "@/hooks/usePatients";
 import { fetchJson } from "@/lib/api";
 import { format, addDays, startOfWeek, addWeeks, formatISO, parseISO, isSameDay, isToday, isBefore, addHours } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -43,13 +45,28 @@ const statusConfig: { [key: string]: { label: string; className: string } } = {
 };
 
 export function Appointments() {
+  const queryClient = useQueryClient();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [openNew, setOpenNew] = useState(false);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<{ date: Date; hour: number } | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
+  
+  // Utiliser les hooks partagés pour les patients
+  const { data: patients = [], isLoading: patientsLoading } = usePatients();
+  const addPatient = useAddPatient();
+  const deletePatient = useDeletePatient();
+  
+  // États pour le formulaire d'ajout de patient
+  const [showAddPatientForm, setShowAddPatientForm] = useState(false);
+  const [newPatientForm, setNewPatientForm] = useState({
+    first_name: '',
+    last_name: '',
+    date_of_birth: '',
+    address: '',
+    phone: ''
+  });
   const { toast } = useToast();
 
   // Ouvrir le formulaire avec une date et une heure prédéfinies
@@ -99,7 +116,6 @@ export function Appointments() {
 
   useEffect(() => {
     fetchAppointments();
-    fetchPatients();
   }, []);
 
   const fetchAppointments = async () => {
@@ -144,13 +160,60 @@ export function Appointments() {
     }
   };
 
-  const fetchPatients = async () => {
+  // Fonction pour ajouter un nouveau patient
+  const handleAddNewPatient = async () => {
+    if (!newPatientForm.first_name || !newPatientForm.last_name) {
+      toast({
+        variant: "destructive",
+        title: "Erreur",
+        description: "Le prénom et le nom sont obligatoires"
+      });
+      return;
+    }
+
     try {
-      const data = await fetchJson<Patient[]>(`/api/patients`);
-      // Ordonner côté client par first_name pour garder le comportement
-      setPatients((data || []).sort((a, b) => a.first_name.localeCompare(b.first_name)));
+      const newPatient = await addPatient.mutateAsync(newPatientForm);
+      setShowAddPatientForm(false);
+      setNewPatientForm({
+        first_name: '',
+        last_name: '',
+        date_of_birth: '',
+        address: '',
+        phone: ''
+      });
+      toast({
+        title: "✅ Patient ajouté",
+        description: "Le nouveau patient a été ajouté avec succès.",
+      });
     } catch (error) {
-      console.error("Erreur:", error);
+      console.error('Erreur lors de l\'ajout du patient:', error);
+      toast({
+        variant: "destructive",
+        title: "❌ Erreur",
+        description: "Erreur lors de l'ajout du patient"
+      });
+    }
+  };
+
+  // Fonction pour supprimer un patient
+  const handleDeletePatient = async (patientId: string) => {
+    if (!confirm('Êtes-vous sûr de vouloir supprimer ce patient ?')) {
+      return;
+    }
+
+    try {
+      await deletePatient.mutateAsync(patientId);
+      toast({
+        title: "✅ Patient supprimé",
+        description: "Le patient a été supprimé avec succès.",
+      });
+    } catch (error) {
+      console.error('Erreur lors de la suppression du patient:', error);
+      toast({
+        variant: "destructive",
+        title: "❌ Erreur",
+        description: "Erreur lors de la suppression du patient"
+      });
     }
   };
 
@@ -195,6 +258,11 @@ export function Appointments() {
       setOpenNew(false);
       setSelectedTimeSlot(null);
       fetchAppointments();
+      // Invalider le cache du tableau de bord pour voir l'action immédiatement
+      queryClient.invalidateQueries({ queryKey: ['todayTasks'] });
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['recentActivities'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
     } catch (error) {
       console.error("Erreur:", error);
       toast({
@@ -234,6 +302,7 @@ export function Appointments() {
             <DialogContent className="max-w-lg">
               <DialogHeader>
                 <DialogTitle>Nouveau rendez-vous</DialogTitle>
+                <DialogDescription>Planifiez un nouveau rendez-vous pour un patient.</DialogDescription>
               </DialogHeader>
               <form onSubmit={handleSubmitNew} className="space-y-4">
                 {selectedTimeSlot && (
@@ -245,7 +314,91 @@ export function Appointments() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  <Label htmlFor="patient">Patient</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="patient">Patient</Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowAddPatientForm(!showAddPatientForm)}
+                      className="h-8"
+                    >
+                      <UserPlus className="h-4 w-4 mr-1" />
+                      Nouveau
+                    </Button>
+                  </div>
+                  
+                  {showAddPatientForm && (
+                    <div className="border rounded-lg p-4 space-y-3 bg-gray-50 mb-4">
+                      <h3 className="font-medium text-gray-800">Ajouter un nouveau patient</h3>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <Label className="text-xs">Prénom *</Label>
+                          <Input
+                            placeholder="Prénom"
+                            value={newPatientForm.first_name}
+                            onChange={(e) => setNewPatientForm({...newPatientForm, first_name: e.target.value})}
+                            className="h-9"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs">Nom *</Label>
+                          <Input
+                            placeholder="Nom"
+                            value={newPatientForm.last_name}
+                            onChange={(e) => setNewPatientForm({...newPatientForm, last_name: e.target.value})}
+                            className="h-9"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs">Date de naissance</Label>
+                          <Input
+                            type="date"
+                            value={newPatientForm.date_of_birth}
+                            onChange={(e) => setNewPatientForm({...newPatientForm, date_of_birth: e.target.value})}
+                            className="h-9"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-xs">Téléphone</Label>
+                          <Input
+                            placeholder="Téléphone"
+                            value={newPatientForm.phone}
+                            onChange={(e) => setNewPatientForm({...newPatientForm, phone: e.target.value})}
+                            className="h-9"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-xs">Adresse</Label>
+                        <Input
+                          placeholder="Adresse complète"
+                          value={newPatientForm.address}
+                          onChange={(e) => setNewPatientForm({...newPatientForm, address: e.target.value})}
+                          className="h-9"
+                        />
+                      </div>
+                      <div className="flex gap-2 pt-2">
+                        <Button
+                          type="button"
+                          onClick={handleAddNewPatient}
+                          disabled={addPatient.isPending}
+                          className="flex-1 h-9"
+                        >
+                          {addPatient.isPending ? 'Ajout...' : 'Ajouter'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setShowAddPatientForm(false)}
+                          className="h-9"
+                        >
+                          Annuler
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  
                   <Select name="patient" required>
                     <SelectTrigger>
                       <SelectValue placeholder="Sélectionner un patient" />
@@ -253,7 +406,22 @@ export function Appointments() {
                     <SelectContent>
                       {patients.map((patient) => (
                         <SelectItem key={patient.id} value={patient.id}>
-                          {patient.first_name} {patient.last_name}
+                          <div className="flex items-center justify-between w-full">
+                            <span>{patient.first_name} {patient.last_name}</span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeletePatient(patient.id);
+                              }}
+                              disabled={deletePatient.isPending}
+                              className="h-6 w-6 p-0 text-red-500 hover:text-red-700 hover:bg-red-50 ml-2"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </div>
                         </SelectItem>
                       ))}
                     </SelectContent>

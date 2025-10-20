@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Search, Plus, User, Phone, Calendar, Eye, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { fetchJson } from "@/lib/api";
+import { usePatients, useAddPatient, useDeletePatient } from "@/hooks/usePatients";
 
 interface Patient {
   id: string;
@@ -28,37 +29,19 @@ const insuranceColors: { [key: string]: string } = {
 };
 
 export function Patients() {
+  const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
   const [open, setOpen] = useState(false);
-  const [patients, setPatients] = useState<Patient[]>([]);
-  const [loading, setLoading] = useState(true);
   const { toast } = useToast();
   const navigate = useNavigate();
   const [hoveredPatient, setHoveredPatient] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [patientToDelete, setPatientToDelete] = useState<{id: string, name: string} | null>(null);
 
-  useEffect(() => {
-    fetchPatients();
-  }, []);
-
-  const fetchPatients = async () => {
-    try {
-      // Fetch from backend API
-      const data = await fetchJson<any[]>(`/api/patients`);
-      // If needed, enrich with insurance: fetch /api/insurance per patient (skipped for perf)
-      setPatients(data || []);
-    } catch (error) {
-      console.error("Erreur:", error);
-      toast({
-        variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de charger les patients",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Utiliser les hooks partagés
+  const { data: patients = [], isLoading: loading } = usePatients();
+  const addPatient = useAddPatient();
+  const deletePatient = useDeletePatient();
 
   const filteredPatients = patients.filter(patient => {
     const fullName = `${patient.first_name} ${patient.last_name}`.toLowerCase();
@@ -78,19 +61,11 @@ export function Patients() {
     const patientId = patientToDelete.id;
     
     try {
-      await fetchJson(`/api/patients/${patientId}`, { method: 'DELETE' });
+      await deletePatient.mutateAsync(patientId);
       
       toast({
-        title: "Patient supprimé",
+        title: "✅ Patient supprimé",
         description: "Le patient a été supprimé avec succès.",
-      });
-      
-      // Mettre à jour la liste des patients
-      fetchPatients();
-      
-      toast({
-        title: "✅ Suppression réussie",
-        description: `Le patient a été supprimé avec succès.`,
       });
       
       setDeleteDialogOpen(false);
@@ -102,8 +77,6 @@ export function Patients() {
         title: "❌ Erreur lors de la suppression",
         description: error?.message || "Une erreur est survenue lors de la suppression du patient. Veuillez réessayer.",
       });
-    } finally {
-      setPatientToDelete(null);
     }
   };
 
@@ -112,47 +85,28 @@ export function Patients() {
     const formData = new FormData(e.currentTarget);
     
     try {
-      // Create patient via backend API
+      // Utiliser le hook d'ajout de patient
       const patientPayload = {
-        first_name: formData.get("firstName"),
-        last_name: formData.get("lastName"),
-        phone: formData.get("phone"),
-        email: formData.get("email") || null,
-        cin: (formData.get("cin") as string) || null,
-        date_of_birth: formData.get("birthDate") || null,
-        address: formData.get("address") || null,
-        allergies: formData.get("allergies") || null,
-        medical_history: formData.get("medicalHistory") || null,
-      } as any;
+        first_name: formData.get("firstName") as string,
+        last_name: formData.get("lastName") as string,
+        phone: formData.get("phone") as string || '',
+        email: formData.get("email") as string || '',
+        date_of_birth: formData.get("birthDate") as string || '',
+        address: formData.get("address") as string || '',
+      };
 
-      const patientData = await fetchJson<any>(`/api/patients`, {
-        method: 'POST',
-        body: JSON.stringify(patientPayload)
-      });
-
-      const insurance = formData.get("insurance") as string;
-      if (insurance && insurance !== "none" && patientData) {
-        await fetchJson(`/api/insurance`, {
-          method: 'POST',
-          body: JSON.stringify({
-            patient_id: patientData.id,
-            provider: insurance,
-            policy_number: formData.get("insuranceNumber") || null,
-          })
-        });
-      }
+      await addPatient.mutateAsync(patientPayload);
 
       toast({
-        title: "Patient ajouté",
+        title: "✅ Patient ajouté",
         description: "Le nouveau patient a été ajouté avec succès.",
       });
       setOpen(false);
-      fetchPatients();
     } catch (error: any) {
       console.error("Erreur:", error);
       toast({
         variant: "destructive",
-        title: "Erreur",
+        title: "❌ Erreur",
         description: error?.message || "Impossible d'ajouter le patient",
       });
     }
@@ -176,8 +130,7 @@ export function Patients() {
           <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Ajouter un nouveau patient</DialogTitle>
-              {/* Accessibilité: description minimale */}
-              <p className="sr-only">Formulaire de création d'un patient</p>
+              <DialogDescription>Remplissez les informations pour créer un nouveau dossier patient.</DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
@@ -287,9 +240,8 @@ export function Patients() {
             </CardContent>
           </Card>
         ) : filteredPatients.map((patient) => {
-          const insuranceProvider = patient.insurance && patient.insurance.length > 0 
-            ? patient.insurance[0].provider 
-            : null;
+          // Temporairement désactivé jusqu'à ce que la propriété insurance soit ajoutée au hook
+          const insuranceProvider = null;
           
           return (
             <Card 

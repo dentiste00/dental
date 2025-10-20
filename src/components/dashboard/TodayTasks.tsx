@@ -2,9 +2,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckCircle, Circle, Calendar, DollarSign, Users, Clock } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { fetchJson } from "@/lib/api";
 
 interface Task {
   id: string;
@@ -19,7 +19,10 @@ interface Task {
 
 export function TodayTasks() {
   const navigate = useNavigate();
-  const today = new Date().toISOString().split('T')[0];
+  // Utiliser la date locale (corrigée du décalage) pour éviter les décalages UTC
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+    .toISOString()
+    .split('T')[0];
 
   const { data: tasks = [], isLoading } = useQuery<Task[]>({
     queryKey: ['todayTasks', today],
@@ -27,79 +30,86 @@ export function TodayTasks() {
       const tasksList: Task[] = [];
 
       try {
-        // 1. Rendez-vous du jour
-        const { data: appointments } = await supabase
-          .from('appointments')
-          .select('id, time, type, status, patients(first_name, last_name)')
-          .eq('date', today)
-          .order('time', { ascending: true });
-
-        if (appointments && appointments.length > 0) {
-          appointments.forEach((appt: any) => {
-            tasksList.push({
-              id: `appt-${appt.id}`,
-              title: `Rendez-vous - ${appt.patients?.first_name} ${appt.patients?.last_name}`,
-              description: `${appt.type || 'Consultation'} à ${appt.time}`,
-              type: 'appointment',
-              priority: appt.status === 'pending' ? 'high' : 'medium',
-              time: appt.time,
-              completed: appt.status === 'completed',
-              link: `/appointments`
-            });
-          });
+        // Précharger une map patientId -> nom pour enrichir l'affichage
+        const patients = await fetchJson<any[]>(`/api/patients`);
+        const patientName = new Map<string, string>();
+        for (const p of patients || []) {
+          const full = `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Patient';
+          if (p.id) patientName.set(p.id, full);
         }
 
-        // 2. Paiements à suivre (en attente ou partiels)
-        const { data: pendingPayments } = await supabase
-          .from('payments')
-          .select('id, total_amount, paid_amount, remaining_amount, patients(first_name, last_name)')
-          .or('status.eq.pending,status.eq.partially_paid')
-          .gt('remaining_amount', 0)
-          .limit(3);
+        // 1) Rendez-vous du jour via API backend
+        const dayAppointments = await fetchJson<any[]>(`/api/appointments?date=${today}`);
+        if (Array.isArray(dayAppointments) && dayAppointments.length > 0) {
+          dayAppointments
+            .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+            .forEach((appt) => {
+              const name = patientName.get(appt.patient_id) || 'Patient';
+              tasksList.push({
+                id: `appt-${appt.id}`,
+                title: `Rendez-vous - ${name}`,
+                description: `${appt.type || 'Consultation'} à ${appt.time || ''}`.trim(),
+                type: 'appointment',
+                priority: appt.status === 'pending' ? 'high' : 'medium',
+                time: appt.time,
+                completed: appt.status === 'completed',
+                link: `/appointments`,
+              });
+            });
+        }
 
-        if (pendingPayments && pendingPayments.length > 0) {
-          pendingPayments.forEach((payment: any) => {
+        // 2) Paiements à relancer (non payés, reste > 0) via API backend
+        const payments = await fetchJson<any[]>(`/api/payments`);
+        if (Array.isArray(payments) && payments.length > 0) {
+          const toNum = (v: any) => (typeof v === 'number' ? v : parseFloat(String(v ?? '0')));
+          const pending = payments
+            .map((p) => ({
+              ...p,
+              remaining: p.remaining_amount != null
+                ? toNum(p.remaining_amount)
+                : toNum(p.total_amount) - toNum(p.paid_amount),
+            }))
+            .filter((p) => p.status !== 'paid' && p.remaining > 0)
+            .slice(0, 3);
+          pending.forEach((payment) => {
+            const name = patientName.get(payment.patient_id) || 'Patient';
             tasksList.push({
               id: `payment-${payment.id}`,
-              title: `Relancer paiement - ${payment.patients?.first_name} ${payment.patients?.last_name}`,
-              description: `${payment.remaining_amount} DH restant à encaisser`,
+              title: `Relancer paiement - ${name}`,
+              description: `${payment.remaining.toFixed(2)} DH restant à encaisser`,
               type: 'payment',
-              priority: payment.remaining_amount > 1000 ? 'high' : 'low',
+              priority: payment.remaining > 1000 ? 'high' : 'low',
               completed: false,
-              link: `/payments`
+              link: `/payments`,
             });
           });
         }
 
-        // 3. Patients à suivre (dernière visite > 30 jours)
+        // 3) Suivi: patients dont la dernière visite > 30 jours (calcul côté client)
         const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().split('T')[0];
-
-        const { data: followUpPatients } = await supabase
-          .from('patients')
-          .select(`
-            id, 
-            first_name, 
-            last_name,
-            appointments(date, created_at)
-          `)
-          .limit(2);
-
-        if (followUpPatients && followUpPatients.length > 0) {
-          followUpPatients.forEach((patient: any) => {
-            const lastAppointment = patient.appointments?.[0];
-            if (lastAppointment && lastAppointment.date < thirtyDaysAgoStr) {
-              tasksList.push({
-                id: `follow-${patient.id}`,
-                title: `Suivi patient - ${patient.first_name} ${patient.last_name}`,
-                description: `Dernière visite il y a plus de 30 jours`,
-                type: 'follow-up',
-                priority: 'low',
-                completed: false,
-                link: `/patients/${patient.id}`
-              });
-            }
+        const threshold = thirtyDaysAgo.toISOString().split('T')[0];
+        const allAppointments = await fetchJson<any[]>(`/api/appointments`);
+        const lastByPatient = new Map<string, any>();
+        for (const ap of allAppointments || []) {
+          const existing = lastByPatient.get(ap.patient_id);
+          if (!existing || (ap.date || '') > (existing.date || '')) {
+            lastByPatient.set(ap.patient_id, ap);
+          }
+        }
+        const follow = Array.from(lastByPatient.entries())
+          .filter(([_, ap]) => (ap.date || '') < threshold)
+          .slice(0, 2);
+        for (const [pid, ap] of follow) {
+          const name = patientName.get(pid) || 'Patient';
+          tasksList.push({
+            id: `follow-${pid}`,
+            title: `Suivi patient - ${name}`,
+            description: `Dernière visite il y a plus de 30 jours`,
+            type: 'follow-up',
+            priority: 'low',
+            completed: false,
+            link: `/patients/${pid}`,
           });
         }
 
@@ -121,7 +131,9 @@ export function TodayTasks() {
         return [];
       }
     },
-    staleTime: 2 * 60 * 1000
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 
   const getTaskIcon = (type: string) => {
