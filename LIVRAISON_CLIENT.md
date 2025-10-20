@@ -3,7 +3,7 @@
 ## 📋 **Informations du Projet**
 
 ### **🌐 URLs de Production**
-- **Application Web** : https://dentalpr.netlify.app/        
+- **Application Web** : https://dental-pro-rho.vercel.app/
 - **API Backend** : https://dentalpro-8ctq.onrender.com
 - **Repository GitHub** : https://github.com/ItsJustmE00/DentalPro
 
