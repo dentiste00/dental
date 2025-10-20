@@ -464,28 +464,28 @@ export function PrescriptionV1() {
             ${inlineStyles}
             @page { 
               size: A4; 
-              margin: 15mm 15mm 20mm 15mm;
+              margin: 12mm 12mm 15mm 12mm;
               @top-center { content: ""; }
               @bottom-center { content: ""; }
             }
             body {
-              margin: 0; padding: 0; font-family: 'Arial', sans-serif; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; line-height: 1.4; color: #1a1a1a;
+              margin: 0; padding: 0; font-family: 'Arial', sans-serif; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; line-height: 1.3; color: #1a1a1a;
             }
-            .print-content { width: 100%; max-width: 210mm; min-height: 100vh; margin: 0 auto; padding: 15mm; box-sizing: border-box; position: relative; background: white; box-shadow: 0 0 10px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+            .print-content { width: 100%; max-width: 210mm; min-height: 100vh; margin: 0 auto; padding: 10mm; box-sizing: border-box; position: relative; background: white; box-shadow: 0 0 10px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
             .print-footer { position: absolute; bottom: 20px; left: 0; right: 0; padding: 0 15mm; margin-top: 30px; }
             .no-print { display: none !important; }
             /* Reset d'aperçu: retirer les ombres/bords de la carte d'aperçu */
             *, *:before, *:after { box-shadow: none !important; }
             .shadow, .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; }
             .print-area { border: 0 !important; padding: 0 !important; }
-            .certificate-header { text-align: center; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 2px solid rgb(75, 111, 184); }
-            .certificate-header h1 { color: rgb(4, 45, 128); font-size: 24px; margin: 0 0 5px 0; font-weight: 700; }
-            .certificate-header p { margin: 5px 0; color: #333; font-size: 14px; }
-            .certificate-body { margin: 30px 0; line-height: 1.6; }
+            .certificate-header { text-align: center; margin-bottom: 15px; padding-bottom: 8px; border-bottom: 2px solid rgb(75, 111, 184); }
+            .certificate-header h1 { color: rgb(4, 45, 128); font-size: 20px; margin: 0 0 4px 0; font-weight: 700; }
+            .certificate-header p { margin: 3px 0; color: #333; font-size: 13px; }
+            .certificate-body { margin: 20px 0; line-height: 1.4; }
             .certificate-footer { margin-top: 50px; padding-top: 20px; border-top: 1px solid rgb(75, 111, 184); font-size: 11px; color: rgb(4, 45, 128); text-align: center; }
-            .medical-info { margin: 30px 0; }
-            .medical-section { margin-bottom: 25px; }
-            .medical-item { background-color: #f8f9fa; padding: 15px; border-radius: 5px; border-left: 4px solid rgb(75, 111, 184); }
+            .medical-info { margin: 15px 0; }
+            .medical-section { margin-bottom: 15px; }
+            .medical-item { background-color: #f8f9fa; padding: 10px; border-radius: 4px; border-left: 3px solid rgb(75, 111, 184); }
             .medical-dates { display: flex; justify-content: space-between; margin: 10px 0; }
             .date-range { flex: 1; }
             .date-label { font-weight: 600; color: #1e40af; }
@@ -499,10 +499,10 @@ export function PrescriptionV1() {
             .meta-label { font-weight: 600; margin-right: 5px; color: #4b5563; }
             .meta-value { color: #1f2937; font-weight: 500; }
             .certificate-content { font-size: 14px; line-height: 1.6; }
-            .patient-info { margin: 20px 0; padding: 15px; background-color: #f9fafb; border-radius: 6px; border-left: 3px solid #1e40af; }
-            .info-row { margin-bottom: 10px; display: flex; }
-            .info-label { font-weight: 600; min-width: 120px; color: #4b5563; }
-            .info-value { flex: 1; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
+            .patient-info { margin: 12px 0; padding: 10px; background-color: #f9fafb; border-radius: 5px; border-left: 3px solid #1e40af; }
+            .info-row { margin-bottom: 6px; display: flex; }
+            .info-label { font-weight: 600; min-width: 110px; color: #4b5563; font-size: 13px; }
+            .info-value { flex: 1; border-bottom: 1px solid #e5e7eb; padding-bottom: 2px; font-size: 13px; }
             .observations { margin: 30px 0; padding-top: 20px; border-top: 1px solid #e5e7eb; }
             .observations h3 { color: #1e40af; font-size: 15px; margin-bottom: 15px; }
             .contact-footer { margin-top: 10px; font-family: Arial, sans-serif; font-size: 12px; color: #1f2937; }
@@ -511,9 +511,9 @@ export function PrescriptionV1() {
             .contact-footer .emoji { margin-right: 6px; }
             @media print {
               body { background: white !important; }
-              .print-content { margin: 0; padding: 15mm; box-shadow: none; width: 100%; height: 100%; }
+              .print-content { margin: 0; padding: 10mm; box-shadow: none; width: 100%; height: 100%; }
               .no-print { display: none !important; }
-              @page { size: A4; margin: 15mm 15mm 25mm 15mm; }
+              @page { size: A4; margin: 12mm 12mm 18mm 12mm; }
             }
             ${safeGlobalCss}
           </style>
@@ -1208,7 +1208,7 @@ export function PrescriptionV1() {
                                             variant="ghost"
                                             className={`justify-start h-12 text-sm items-center whitespace-normal text-left rounded-lg transition-all duration-200 ${selected 
                                               ? "bg-gradient-to-r from-green-500 to-emerald-600 text-white hover:from-green-600 hover:to-emerald-700 shadow-md" 
-                                              : "hover:bg-white/70 hover:shadow-md border-2 border-transparent hover:border-gray-200"}`}
+                                              : "hover:bg-blue-500 hover:text-white hover:shadow-md border-2 border-transparent hover:border-blue-600"}`}
                                             onClick={() => {
                                               const def = medicationDefaults[item];
                                               applyMedicationPatch(med.id, {
@@ -1507,47 +1507,47 @@ export function PrescriptionV1() {
                 {`
                   .certificate-header {
                     text-align: center;
-                    margin-bottom: 30px;
-                    padding-bottom: 15px;
+                    margin-bottom: 15px;
+                    padding-bottom: 10px;
                     border-bottom: 2px solid #1e40af;
                   }
                   .certificate-title {
-                    font-size: 18px;
+                    font-size: 16px;
                     font-weight: 700;
                     color: #1e40af;
                     text-transform: uppercase;
-                    letter-spacing: 1px;
+                    letter-spacing: 0.5px;
                   }
                   .certificate-meta {
                     display: flex;
                     justify-content: space-between;
-                    margin-bottom: 25px;
-                    padding-bottom: 15px;
+                    margin-bottom: 15px;
+                    padding-bottom: 10px;
                     border-bottom: 1px solid #e5e7eb;
                   }
                   .medical-info h3 {
                     color: #1e40af;
-                    font-size: 15px;
-                    margin-bottom: 15px;
-                    padding-bottom: 5px;
+                    font-size: 14px;
+                    margin-bottom: 10px;
+                    padding-bottom: 4px;
                     border-bottom: 1px solid #e5e7eb;
                   }
                   /* Copie des styles du certificat */
                   .header-content { margin-bottom: 10px; }
                   .doctor-name {
-                    font-size: 16px; font-weight: 600; color: #1e40af; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 1px;
+                    font-size: 14px; font-weight: 600; color: #1e40af; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.5px;
                   }
-                  .meta-row { font-size: 13px; }
+                  .meta-row { font-size: 12px; }
                   .meta-label { font-weight: 600; margin-right: 5px; color: #4b5563; }
                   .meta-value { color: #1f2937; font-weight: 500; }
-                  .ordonnance-title { text-align: center; font-size: 20px; font-weight: 700; color: #1e40af !important; text-transform: uppercase; letter-spacing: 1px; width: 100%; display: block; }
-                  .certificate-content { font-size: 14px; line-height: 1.6; }
-                  .patient-info { margin: 20px 0; padding: 15px; background-color: #f9fafb; border-radius: 6px; border-left: 3px solid #1e40af; }
-                  .info-row { margin-bottom: 10px; display: flex; }
-                  .info-label { font-weight: 600; min-width: 120px; color: #4b5563; }
-                  .info-value { flex: 1; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
-                  .observations { margin: 30px 0; padding-top: 20px; border-top: 1px solid #e5e7eb; }
-                  .observations h3 { color: #1e40af; font-size: 15px; margin-bottom: 15px; }
+                  .ordonnance-title { text-align: center; font-size: 16px; font-weight: 700; color: #1e40af !important; text-transform: uppercase; letter-spacing: 0.5px; width: 100%; display: block; }
+                  .certificate-content { font-size: 13px; line-height: 1.4; }
+                  .patient-info { margin: 12px 0; padding: 10px; background-color: #f9fafb; border-radius: 5px; border-left: 3px solid #1e40af; }
+                  .info-row { margin-bottom: 6px; display: flex; }
+                  .info-label { font-weight: 600; min-width: 110px; color: #4b5563; font-size: 12px; }
+                  .info-value { flex: 1; border-bottom: 1px solid #e5e7eb; padding-bottom: 2px; font-size: 12px; }
+                  .observations { margin: 20px 0; padding-top: 15px; border-top: 1px solid #e5e7eb; }
+                  .observations h3 { color: #1e40af; font-size: 13px; margin-bottom: 10px; }
                   /* Pied de page coordonnées autonome (sans Tailwind) */
                   .contact-footer { margin-top: 10px; font-family: Arial, sans-serif; font-size: 12px; color: #1f2937; }
                   .contact-footer .box { background: #eaf2ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px 16px; }
@@ -1569,9 +1569,9 @@ export function PrescriptionV1() {
                 </Button>
               </div>
               
-              <div className="print-content border-2 border-gray-100 rounded bg-white p-4 min-h-[800px] overflow-auto">
-                <div className="certificate-header flex items-center justify-between mb-6">
-                  <div className="w-24 h-24">
+              <div className="print-content border-2 border-gray-100 rounded bg-white p-3 min-h-[800px] overflow-auto">
+                <div className="certificate-header flex items-center justify-between mb-4">
+                  <div className="w-16 h-16">
                     <img 
                       src="/images/logo.png" 
                       alt="Logo du cabinet" 
@@ -1581,8 +1581,8 @@ export function PrescriptionV1() {
                   <div className="text-center flex-1">
                     <h1 className="certificate-title">CENTRE DE MÉDECINE DENTAIRE SPÉCIALISÉE</h1>
                     <p className="doctor-name">Dr. IKRAM JADDI</p>
-                    <p className="text-sm text-gray-700">Médecin dentiste attachée</p>
-                    <p className="text-sm text-gray-700">à l'hôpital Ibn Rochd Casablanca</p>
+                    <p className="text-xs text-gray-700">Médecin dentiste attachée</p>
+                    <p className="text-xs text-gray-700">à l'hôpital Ibn Rochd Casablanca</p>
                     {showRxNumber && rxNumber ? (
                       <p className="text-xs text-gray-600 mt-1">Ordonnance n°: <span className="font-medium">{rxNumber}</span></p>
                     ) : null}
@@ -1598,8 +1598,7 @@ export function PrescriptionV1() {
                     <span className="ordonnance-title">ORDONNANCE{showRxNumber && rxNumber ? ` N° ${rxNumber}` : ''}</span>
                   </div>
                 </div>
-                
-                <div className="certificate-content">
+                <div className="certificate-content" style={{fontSize: '13px'}}>
                   <div className="patient-info">
                     <div className="info-row">
                       <span className="info-label">Nom et prénom :</span>
@@ -1621,29 +1620,28 @@ export function PrescriptionV1() {
                     )}
                   </div>
 
-                  <div className="medical-info mb-6">
-                    <h3 className="text-md font-semibold text-gray-800 border-b border-gray-200 pb-1 mb-3">
+                  <div className="medical-info mb-4">
+                    <h3 className="text-sm font-semibold text-gray-800 border-b border-gray-200 pb-1 mb-2">
                       TRAITEMENT PRESCRIT
                     </h3>
                     {medications.filter(m => m.name.trim() !== '').length > 0 ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2">
                         {categoryOptions.map((cat) => {
                           const catMeds = medications.filter(m => m.name.trim() !== '' && ((m.category && m.category === cat) || (!m.category && cat === 'Divers utiles')));
                           if (catMeds.length === 0) return null;
                           return (
-                            <div key={cat} className="border border-gray-200 rounded p-3">
-                              <div className="font-semibold text-gray-800 mb-2">{cat}</div>
-                              <ul className="space-y-3">
+                            <div key={cat} className="border border-gray-200 rounded p-2">
+                              <div className="font-semibold text-gray-800 text-sm mb-1">{cat}</div>
+                              <ul className="space-y-1.5">
                                 {catMeds.map((med) => {
                                   const durationText = med.duration > 1 ? `${med.duration} ${med.durationUnit}` : `1 ${med.durationUnit.replace('s$', '')}`;
                                   return (
-                                    <li key={med.id} className="border-b border-gray-100 pb-2 last:border-0 last:pb-0">
-                                      <div className="font-medium text-blue-700">{med.name}</div>
-                                      <div className="ml-4 text-gray-800">
-                                        <p>• {med.dosage} - {med.frequency}</p>
-                                        <p>• Durée: {durationText}</p>
+                                    <li key={med.id} className="border-b border-gray-100 pb-1.5 last:border-0 last:pb-0">
+                                      <div className="font-medium text-blue-700 text-sm">{med.name}</div>
+                                      <div className="ml-3 text-gray-800 text-xs leading-tight">
+                                        <p>• {med.dosage} - {med.frequency} - Durée: {durationText}</p>
                                         {med.instructions && (
-                                          <p className="mt-1 text-sm text-gray-600"><span className="font-medium">Note:</span> {med.instructions}</p>
+                                          <p className="mt-0.5 text-xs text-gray-600"><span className="font-medium">Note:</span> {med.instructions}</p>
                                         )}
                                       </div>
                                     </li>
@@ -1655,34 +1653,34 @@ export function PrescriptionV1() {
                         })}
                       </div>
                     ) : (
-                      <p className="text-gray-500 italic">Aucun médicament ajouté</p>
+                      <p className="text-gray-500 italic text-sm">Aucun médicament ajouté</p>
                     )}
                   </div>
 
                   {notes && (
-                    <div className="observations mt-6">
-                      <h3>INSTRUCTIONS PARTICULIÈRES</h3>
-                      <p className="whitespace-pre-line text-gray-800">{notes}</p>
+                    <div className="observations mt-4">
+                      <h3 className="text-sm font-semibold">INSTRUCTIONS PARTICULIÈRES</h3>
+                      <p className="whitespace-pre-line text-gray-800 text-xs leading-tight">{notes}</p>
                     </div>
                   )}
 
-                  <div className="certificate-footer mt-12 pt-4 text-right">
-                    <p className="text-sm text-gray-600">Fait à {place || 'Agadir'}, le {format(date, 'dd/MM/yyyy', { locale: fr })}</p>
+                  <div className="certificate-footer mt-6 pt-2 text-right">
+                    <p className="text-xs text-gray-600">Fait à {place || 'Agadir'}, le {format(date, 'dd/MM/yyyy', { locale: fr })}</p>
                     {includeSignature && (
-                      <div className="mt-10">
-                        <div className="inline-block border-t border-gray-400 w-48 mt-2"></div>
-                        <p className="text-sm text-gray-600">Signature et cachet du médecin</p>
+                      <div className="mt-6">
+                        <div className="inline-block border-t border-gray-400 w-40 mt-1"></div>
+                        <p className="text-xs text-gray-600">Signature et cachet du médecin</p>
                       </div>
                     )}
                   </div>
 
                   <div className="print-footer">
-                    <p className="text-xs text-gray-500 mb-2 text-center">Ce document est établi à la demande du patient et ne peut être utilisé qu'à des fins médicales.</p>
+                    <p className="text-[10px] text-gray-500 mb-1 text-center">Ce document est établi à la demande du patient et ne peut être utilisé qu'à des fins médicales.</p>
                     <div className="contact-footer">
-                      <div className="box">
-                        <div className="row"><span className="emoji">📞</span>Tél : 06 58 44 43 43 / 05 28 22 22 49</div>
-                        <div className="row">السوَيْقة حي المحمدي فوق صالون أمواج</div>
-                        <div className="row"><span className="emoji">📍</span>Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</div>
+                      <div className="box" style={{padding: '8px 12px'}}>
+                        <div className="row" style={{fontSize: '10px'}}><span className="emoji">📞</span>Tél : 06 58 44 43 43 / 05 28 22 22 49</div>
+                        <div className="row" style={{fontSize: '10px'}}>السُوَيْقَة حي المحمدي فوق صالون أمواج</div>
+                        <div className="row" style={{fontSize: '10px'}}><span className="emoji">📍</span>Appartement N° 3, 1er Étage, Rue Inezgane, Hay Mohammadi - Agadir</div>
                       </div>
                     </div>
                   </div>
