@@ -12,5 +12,5 @@ jobs:
     steps:
       - name: Ping Backend
         run: |
-          curl -f https://your-dentalpro-backend.onrender.com/api/health || exit 1
+          curl -f https://dentalpro-8ctq.onrender.com/api/health || exit 1
           echo "Backend pinged successfully"
