@@ -488,15 +488,6 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-          <Button 
-            size="sm" 
-            onClick={() => setShowForm(true)}
-            disabled={!patient}
-            title={!patient ? "Chargement des informations du patient..." : "Ajouter un nouveau paiement"}
-          >
-            <Plus className="mr-2 h-4 w-4" />
-            Nouveau paiement
-          </Button>
         </div>
       </div>
 
