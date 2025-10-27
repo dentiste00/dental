@@ -22,6 +22,7 @@ interface DentalChartWithTableProps {
   selectedTeeth?: number[];
   globalLabel?: string; // Nom de traitement global à afficher (optionnel)
   disableInteractions?: boolean; // Désactiver sélection/animations (ex: traitement global)
+  hideDetails?: boolean; // Cacher le tableau de droite (ex: pendant l'ouverture de la modale)
 }
 
 // Configuration des dents avec leurs positions et propriétés (vue du patient)
@@ -49,7 +50,7 @@ const TEETH_CONFIG = {
   lowerLeftBaby: [71, 72, 73, 74, 75]
 };
 
-export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: selectedTeethProp, globalLabel, disableInteractions }: DentalChartWithTableProps): JSX.Element {
+export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: selectedTeethProp, globalLabel, disableInteractions, hideDetails }: DentalChartWithTableProps): JSX.Element {
   // Grouper les traitements par numéro de dent
   const treatmentsByTooth = treatments.reduce((acc, treatment) => {
     if (!acc[treatment.tooth_number]) {
@@ -193,21 +194,13 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
   // Fusionner les extractions enregistrées et les absences marquées manuellement
   const combinedAbsentTeeth = Array.from(new Set([...(absentTeethList || []), ...manualAbsent]));
 
-  // Calculer tous les traitements globaux possibles d'abord
+  // Calculer les traitements globaux persistés (dent N -> tooth_number === 0)
   const allGlobalTreatments = useMemo(() => {
-    const globalTypes = [
-      'Détartrage', 
-      'Blanchiment par gouttières', 
-      'Blanchiment',
-      'Bridge zircone',
-      'Bridge', 
-      'Bague', 
-      'Extraction', 
-      'Dévitalisation'
-    ];
-    return globalTypes.filter(type => 
-      treatments.some(t => t.treatment_type === type || t.treatment_type.includes(type))
-    );
+    return Array.from(new Set(
+      treatments
+        .filter(t => t.tooth_number === 0 && !!t.treatment_type)
+        .map(t => t.treatment_type)
+    ));
   }, [treatments]);
 
   // Séparer animations et interactions
@@ -219,21 +212,11 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
     let rows = [...treatments];
     let aggregatedRows: Treatment[] = [];
     
-    // Traiter tous les traitements globaux, pas seulement celui actuel
+    // Traiter uniquement les types qui ont une ligne globale persistée
     allGlobalTreatments.forEach(treatmentType => {
       const matchingTreatments = rows.filter(r => {
-        // Correspondance exacte pour éviter les confusions entre types similaires
-        if (treatmentType === 'Blanchiment par gouttières') {
-          return r.treatment_type === 'Blanchiment par gouttières';
-        } else if (treatmentType === 'Blanchiment') {
-          return r.treatment_type === 'Blanchiment';
-        } else if (treatmentType === 'Bridge zircone') {
-          return r.treatment_type === 'Bridge zircone';
-        } else if (treatmentType === 'Bridge') {
-          return r.treatment_type === 'Bridge';
-        } else {
-          return r.treatment_type === treatmentType || r.treatment_type.includes(treatmentType);
-        }
+        // regrouper par correspondance stricte du type
+        return r.treatment_type === treatmentType;
       });
       if (matchingTreatments.length > 0) {
         // Créer une ligne agrégée pour ce type de traitement
@@ -303,7 +286,7 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
         {/* Mise en page côte à côte : Plan dentaire à gauche, tableau à droite */}
         <div className="flex flex-col lg:flex-row gap-6">
           {/* Plan dentaire - Vue occlusale vectorielle (partie gauche, plus large) */}
-          <div className="flex-1 lg:w-2/3">
+          <div className={cn("flex-1", hideDetails ? "lg:w-full" : "lg:w-2/3")}> 
             <div className="bg-white rounded-lg p-4 border border-gray-100 relative">
               <OcclusiveView
                 diagnoses={hideBlueHighlights ? [] : diagnoses}
@@ -324,63 +307,65 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
           </div>
 
           {/* Tableau des traitements (partie droite) */}
-          <div className="flex-1 lg:w-1/3">
-            <h3 className="text-lg font-semibold mb-3 text-blue-800">Détail des traitements</h3>
-            <div className="border rounded-md overflow-hidden max-h-[600px] overflow-y-auto">
-            <Table>
-              <TableHeader className="bg-blue-50">
-                <TableRow>
-                  <TableHead className="w-[80px]">Dent</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Nature des opérations</TableHead>
-                  <TableHead className="text-right">Prix convenu</TableHead>
-                  <TableHead className="text-right">Reçus</TableHead>
-                  <TableHead className="text-right">À recevoir</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {displayRows.length > 0 ? (
-                  displayRows.map((treatment) => (
-                    <TableRow key={treatment.id}>
-                      <TableCell className="font-medium">{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
-                      <TableCell>
-                        {treatment.treatment_date ? new Date(treatment.treatment_date).toLocaleDateString() : "—"}
-                      </TableCell>
-                      <TableCell>{treatment.treatment_type}</TableCell>
-                      <TableCell className="text-right">{(Number(treatment.price ?? 0)).toFixed(2)} €</TableCell>
-                      <TableCell className="text-right">
-                        {(Number(treatment.amount_paid ?? 0)).toFixed(2)} €
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {(Number(treatment.price ?? 0) - Number(treatment.amount_paid ?? 0)).toFixed(2)} €
+          {!hideDetails && (
+            <div className="flex-1 lg:w-1/3">
+              <h3 className="text-lg font-semibold mb-3 text-blue-800">Détail des traitements</h3>
+              <div className="border rounded-md overflow-hidden max-h-[600px] overflow-y-auto">
+              <Table>
+                <TableHeader className="bg-blue-50">
+                  <TableRow>
+                    <TableHead className="w-[80px]">Dent</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Nature des opérations</TableHead>
+                    <TableHead className="text-right">Prix convenu</TableHead>
+                    <TableHead className="text-right">Reçus</TableHead>
+                    <TableHead className="text-right">À recevoir</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {displayRows.length > 0 ? (
+                    displayRows.map((treatment) => (
+                      <TableRow key={treatment.id}>
+                        <TableCell className="font-medium">{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
+                        <TableCell>
+                          {treatment.treatment_date ? new Date(treatment.treatment_date).toLocaleDateString() : "—"}
+                        </TableCell>
+                        <TableCell>{treatment.treatment_type}</TableCell>
+                        <TableCell className="text-right">{(Number(treatment.price ?? 0)).toFixed(2)} €</TableCell>
+                        <TableCell className="text-right">
+                          {(Number(treatment.amount_paid ?? 0)).toFixed(2)} €
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {(Number(treatment.price ?? 0) - Number(treatment.amount_paid ?? 0)).toFixed(2)} €
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center py-4 text-gray-500">
+                        Aucun traitement enregistré
                       </TableCell>
                     </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-center py-4 text-gray-500">
-                      Aucun traitement enregistré
-                    </TableCell>
-                  </TableRow>
-                )}
-                {displayRows.length > 0 && (
-                  <TableRow className="bg-gray-50 font-semibold">
-                    <TableCell colSpan={3} className="text-right">TOTAL</TableCell>
-                    <TableCell className="text-right">
-                      {displayRows.reduce((sum, t) => sum + Number(t.price ?? 0), 0).toFixed(2)} €
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {displayRows.reduce((sum, t) => sum + Number(t.amount_paid ?? 0), 0).toFixed(2)} €
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {displayRows.reduce((sum, t) => sum + (Number(t.price ?? 0) - Number(t.amount_paid ?? 0)), 0).toFixed(2)} €
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                  )}
+                  {displayRows.length > 0 && (
+                    <TableRow className="bg-gray-50 font-semibold">
+                      <TableCell colSpan={3} className="text-right">TOTAL</TableCell>
+                      <TableCell className="text-right">
+                        {displayRows.reduce((sum, t) => sum + Number(t.price ?? 0), 0).toFixed(2)} €
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {displayRows.reduce((sum, t) => sum + Number(t.amount_paid ?? 0), 0).toFixed(2)} €
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {displayRows.reduce((sum, t) => sum + (Number(t.price ?? 0) - Number(t.amount_paid ?? 0)), 0).toFixed(2)} €
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

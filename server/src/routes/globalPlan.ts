@@ -18,7 +18,8 @@ router.get('/', async (req, res) => {
 
 const upsertSchema = z.object({
   patient_id: z.string(),
-  label: z.string().trim().min(1),
+  // Autoriser null/undefined/chaine vide pour permettre la suppression du label
+  label: z.string().trim().optional().nullable(),
 });
 
 // PUT /api/global-plan  { patient_id, label }
@@ -26,7 +27,22 @@ router.put('/', async (req, res) => {
   try {
     const parsed = upsertSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-    const { patient_id, label } = parsed.data;
+    const { patient_id, label } = parsed.data as { patient_id: string; label?: string | null };
+
+    // Si label est null/undefined/"", supprimer l'entrée pour effacer le badge global
+    if (!label || label.trim().length === 0) {
+      try {
+        await prisma.global_plan_labels.delete({ where: { patient_id } });
+      } catch (e: any) {
+        // Tolérer l'absence d'entrée (idempotence)
+        if (e?.code !== 'P2025') {
+          // autres erreurs remontent
+          throw e;
+        }
+      }
+      return res.status(204).send();
+    }
+
     const row = await prisma.global_plan_labels.upsert({
       where: { patient_id },
       update: { label },

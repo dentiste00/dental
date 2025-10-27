@@ -11,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useDeleteTreatment } from "@/hooks/useTreatments";
 import { FdiTreatment } from "@/components/fdi/FdiTreatment";
@@ -34,7 +33,6 @@ import {
   Calendar,
   CreditCard,
   Download,
-  Edit,
   Eye,
   FileText,
   Mail,
@@ -49,6 +47,7 @@ import {
 } from "lucide-react";
 import { fetchJson } from "@/lib/api";
 import { TREATMENT_OPTIONS } from "@/utils/dentalData";
+import TreatmentTypePicker from "@/components/treatments/TreatmentTypePicker";
 
 interface PatientData {
   id: string;
@@ -134,6 +133,7 @@ export function PatientProfile() {
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [priceValue, setPriceValue] = useState<number>(0);
   const [activeTreatment, setActiveTreatment] = useState<{ name: string; defaultPrice: number; multiTooth: boolean } | null>(null);
+  const [treatmentTypeValue, setTreatmentTypeValue] = useState<string>('');
   const [isMultiSelect, setIsMultiSelect] = useState(false);
   // Pour effacer le zéro automatiquement au focus et pendant la saisie
   const [isPriceFocused, setIsPriceFocused] = useState(false);
@@ -152,21 +152,23 @@ export function PatientProfile() {
 
   // Agrégation des traitements pour l'historique (comme dans DentalChartWithTable)
   const aggregatedTreatments = useMemo(() => {
-    const globalTypes = [
-      'Détartrage', 
-      'Blanchiment par gouttières', 
-      'Blanchiment',
-      'Bridge zircone',
-      'Bridge', 
-      'Bague', 
-      'Extraction', 
-      'Dévitalisation'
-    ];
-    
+    // Ne créer une ligne globale que si une entrée globale (tooth_number === 0) existe pour ce type
     let rows = [...dentalTreatments];
+    const typesWithGlobalRow = Array.from(
+      new Set(
+        rows
+          .filter(r => r.tooth_number === 0 && !!r.treatment_type)
+          .map(r => r.treatment_type)
+      )
+    );
+
+    if (typesWithGlobalRow.length === 0) {
+      return rows;
+    }
+
     let aggregatedRows: DentalTreatment[] = [];
-    
-    globalTypes.forEach(treatmentType => {
+
+    typesWithGlobalRow.forEach((treatmentType) => {
       const matchingTreatments = rows.filter(r => {
         if (treatmentType === 'Blanchiment par gouttières') {
           return r.treatment_type === 'Blanchiment par gouttières';
@@ -180,15 +182,15 @@ export function PatientProfile() {
           return r.treatment_type === treatmentType || r.treatment_type.includes(treatmentType);
         }
       });
-      
+
       if (matchingTreatments.length > 0) {
         const priceSum = matchingTreatments.reduce((s, r) => s + (r.price || 0), 0);
         const mostRecent = matchingTreatments[0];
-        
+
         const globalRow: DentalTreatment = {
           id: `global-${treatmentType}-${mostRecent.id}`,
           patient_id: mostRecent.patient_id,
-          tooth_number: 0, // Sera affiché comme "N"
+          tooth_number: 0,
           treatment_type: treatmentType,
           treatment_date: mostRecent.treatment_date,
           notes: `Traitement global (${matchingTreatments.length} dents)`,
@@ -198,7 +200,7 @@ export function PatientProfile() {
           created_at: mostRecent.created_at,
           updated_at: mostRecent.updated_at,
         };
-        
+
         aggregatedRows.push(globalRow);
         rows = rows.filter(r => {
           if (treatmentType === 'Blanchiment par gouttières') {
@@ -215,7 +217,7 @@ export function PatientProfile() {
         });
       }
     });
-    
+
     return [...aggregatedRows, ...rows];
   }, [dentalTreatments]);
   
@@ -233,12 +235,15 @@ export function PatientProfile() {
     { name: 'Extraction', color: 'bg-rose-100 text-rose-800 border-rose-200', multiTooth: true, defaultPrice: 250 },
   ];
 
+  
+
   // Quand on ouvre le formulaire, préparer les valeurs par défaut
   useEffect(() => {
     if (showAddTreatment) {
       setPriceValue(0);
       setAmountPaid(0);
       setActiveTreatment(null);
+      setTreatmentTypeValue(editingTreatment?.treatment_type || '');
     }
   }, [showAddTreatment]);
 
@@ -324,6 +329,7 @@ export function PatientProfile() {
 
   const handleDeleteTreatment = async (treatmentId: string) => {
     try {
+      const deletedRowCandidate = dentalTreatments.find(t => t.id === treatmentId);
       // Vérifier si c'est un traitement global (ligne agrégée côté client)
       const isGlobalTreatment = treatmentId.startsWith('global-');
 
@@ -353,15 +359,43 @@ export function PatientProfile() {
         // Mettre à jour l'état local en retirant les éléments supprimés
         const removedIds = new Set(toDelete.map((r: any) => r.id));
         setDentalTreatments(prev => prev.filter(t => !removedIds.has(t.id)));
+
+        // Effacer le libellé global (badge) côté UI et côté backend
+        try {
+          await fetchJson(`/api/global-plan`, {
+            method: 'PUT',
+            body: JSON.stringify({ patient_id: id, label: null })
+          });
+        } catch (e) {
+          console.warn('Impossible de retirer le libellé global côté serveur:', e);
+        }
+        setGlobalTreatmentLabel(null);
+        setApplyAllTeeth(false);
       } else {
         // Suppression standard d'une ligne unitaire
         await deleteTreatment.mutateAsync(treatmentId);
         setDentalTreatments(dentalTreatments.filter(t => t.id !== treatmentId));
+
+        // Si on a supprimé la ligne globale (tooth_number = 0) ou une ligne dont le type correspond au badge actuel,
+        // effacer le libellé global côté serveur et UI pour éviter que le badge ne réapparaisse.
+        if (deletedRowCandidate && (deletedRowCandidate.tooth_number === 0 || deletedRowCandidate.treatment_type === globalTreatmentLabel)) {
+          try {
+            await fetchJson(`/api/global-plan`, {
+              method: 'PUT',
+              body: JSON.stringify({ patient_id: id, label: null })
+            });
+          } catch (e) {
+            console.warn('Impossible de retirer le libellé global côté serveur:', e);
+          }
+          setGlobalTreatmentLabel(null);
+          setApplyAllTeeth(false);
+        }
       }
 
       // Rafraîchir la liste depuis l'API pour garantir la synchronisation (et recalcul de l'agrégation)
       await fetchDentalTreatments();
       await fetchMetrics();
+      await loadGlobalPlanLabel();
 
       toast({
         title: 'Traitement supprimé',
@@ -428,12 +462,10 @@ export function PatientProfile() {
 
     setSelectedTeeth(next);
     setEditingTreatment(null); // Nouveau traitement
-    // Règle d'ouverture: 
+    // Règle d'ouverture:
     // - En sélection simple: ouvrir immédiatement
-    // - En sélection multiple: n'ouvrir qu'à partir de 3 dents sélectionnées
+    // - En sélection multiple: ne pas ouvrir automatiquement (l'utilisateur cliquera sur "Ajouter un traitement")
     if (!isMultiSelect) {
-      setShowAddTreatment(true);
-    } else if (next.length >= 3) {
       setShowAddTreatment(true);
     }
   };
@@ -441,7 +473,7 @@ export function PatientProfile() {
   const handleSubmitTreatment = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!id || (selectedTeeth.length === 0 && !isMultiSelect && !applyAllTeeth)) {
+    if (!id || (selectedTeeth.length === 0 && !applyAllTeeth)) {
       toast({
         variant: 'destructive',
         title: 'Erreur',
@@ -465,16 +497,16 @@ export function PatientProfile() {
         31,32,33,34,35,36,37,38,
         41,42,43,44,45,46,47,48,
       ];
-      const targetTeeth = applyAllTeeth
-        ? allAdultTeeth
-        : ((selectedTeeth.length === 0 && isMultiSelect) ? allAdultTeeth : selectedTeeth);
+      const targetTeeth = applyAllTeeth ? allAdultTeeth : selectedTeeth;
       const count = Math.max(1, targetTeeth.length);
       const effectiveTotal = Math.max(0, price);
-      let finalStatus: 'pending' | 'completed' | 'paid' = chosenStatus || 'pending';
-      if (paid >= effectiveTotal) {
-        finalStatus = 'paid';
-      } else if (!chosenStatus) {
-        finalStatus = 'pending';
+      let finalStatus: 'pending' | 'completed' | 'paid' = editingTreatment?.status || chosenStatus || 'pending';
+      if (!editingTreatment) {
+        if (paid >= effectiveTotal) {
+          finalStatus = 'paid';
+        } else if (!chosenStatus) {
+          finalStatus = 'pending';
+        }
       }
       
       // Si traitement global (toutes dents), créer UNE SEULE ligne globale (dent = 'N')
@@ -611,6 +643,10 @@ export function PatientProfile() {
         price: r.price != null ? Number(r.price) : undefined,
       }));
       setDentalTreatments(mapped);
+      const hasGlobalRow = mapped.some(r => r.tooth_number === 0);
+      if (!hasGlobalRow && globalTreatmentLabel) {
+        setGlobalTreatmentLabel(null);
+      }
     } catch (error) {
       console.error('Erreur lors du chargement des traitements :', error);
       // Ne pas afficher de toast d'erreur au chargement pour éviter les faux positifs
@@ -1675,7 +1711,9 @@ export function PatientProfile() {
                           {t.tooth_number === 0 ? " • Traitement global" : t.tooth_number ? ` • Dent ${t.tooth_number}` : ""}
                         </p>
                         <p className="text-sm text-muted-foreground">
-                          {t.treatment_date ? new Date(t.treatment_date).toLocaleDateString('fr-FR') : "Date non renseignée"}
+                          {(t.treatment_date || t.created_at)
+                            ? new Date(t.treatment_date || t.created_at).toLocaleDateString('fr-FR')
+                            : "—"}
                           {t.notes ? ` • ${t.notes}` : ""}
                         </p>
                       </div>
@@ -1830,14 +1868,8 @@ export function PatientProfile() {
               }))} 
               globalLabel={globalTreatmentLabel || undefined}
               disableInteractions={applyAllTeeth}
-              onToothClick={(tooth) => {
-                // Synchroniser la sélection de dents avec le formulaire
-                if (!isMultiSelect) {
-                  setSelectedTeeth([tooth]);
-                } else {
-                  setSelectedTeeth([...selectedTeeth, tooth]);
-                }
-              }}
+              hideDetails={false}
+              onToothClick={(tooth) => handleToothSelect(tooth)}
               selectedTeeth={selectedTeeth}
             />
           </div>
@@ -1898,9 +1930,9 @@ export function PatientProfile() {
                       {aggregatedTreatments.map((treatment) => (
                         <TableRow key={treatment.id}>
                           <TableCell>
-                            {treatment.treatment_date 
-                              ? new Date(treatment.treatment_date).toLocaleDateString() 
-                              : 'Non spécifiée'}
+                            {(treatment.treatment_date || treatment.created_at)
+                            ? new Date(treatment.treatment_date || treatment.created_at).toLocaleDateString('fr-FR')
+                            : '—'}
                           </TableCell>
                           <TableCell>{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
                           <TableCell>{treatment.treatment_type}</TableCell>
@@ -1918,14 +1950,6 @@ export function PatientProfile() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end space-x-2">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8"
-                                onClick={() => handleEditTreatment(treatment)}
-                              >
-                                <Edit className="h-4 w-4" />
-                              </Button>
                               <AlertDialog>
                                 <AlertDialogTrigger asChild>
                                   <Button
@@ -2043,71 +2067,36 @@ export function PatientProfile() {
                     </div>
                   </div>
 
-                  {/* Traitements prédéfinis */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label>Traitements pour toutes les dents</Label>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-muted-foreground">Appliquer à toutes les dents</span>
-                        <Switch
-                          checked={applyAllTeeth}
-                          onCheckedChange={(checked) => {
-                            setApplyAllTeeth(!!checked);
-                            if (checked) {
-                              setIsMultiSelect(true);
-                              setSelectedTeeth([]);
-                              const typeInput = document.getElementById('treatment_type') as HTMLInputElement | null;
-                              if (typeInput?.value) setGlobalTreatmentLabel(typeInput.value);
-                            }
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {predefinedTreatments.map((t) => (
-                        <Button
-                          key={t.name}
-                          type="button"
-                          variant="outline"
-                          className={`text-left justify-start h-auto py-2 px-3 text-sm border ${t.color} hover:opacity-90`}
-                          onClick={(e) => {
-                            const form = (e.currentTarget.closest('form')) as HTMLFormElement | null;
-                            if (form) {
-                              const input = form.querySelector('input[name="treatment_type"]') as HTMLInputElement | null;
-                              if (input) input.value = t.name;
-                            }
-                            if (t.multiTooth) setIsMultiSelect(true);
-                            setActiveTreatment({ name: t.name, defaultPrice: t.defaultPrice, multiTooth: t.multiTooth });
-                            const count = Math.max(1, applyAllTeeth ? 32 : selectedTeeth.length);
-                            setPriceValue((t.defaultPrice || 0) * count);
-                            if (t.multiTooth) setGlobalTreatmentLabel(t.name);
-                            if (t.multiTooth) setApplyAllTeeth(true);
-                          }}
-                        >
-                          {t.name}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
+                  
                 </div>
                 
                 <div className="space-y-4">
                   <div className="space-y-2">
                     <Label htmlFor="treatment_type">Type de traitement</Label>
-                    <Input 
-                      id="treatment_type" 
-                      name="treatment_type" 
-                      list="all_treatments_list"
-                      required 
-                      defaultValue={editingTreatment?.treatment_type || ''}
-                      placeholder="Ex: Détartrage, Obturation..."
-                      onChange={(e) => {
-                        const value = e.currentTarget.value || '';
-                        if (isMultiSelect) setGlobalTreatmentLabel(value || null);
-                        const match = TREATMENT_OPTIONS.find(opt => opt.name === value);
+                    <TreatmentTypePicker
+                      name="treatment_type"
+                      value={treatmentTypeValue}
+                      options={TREATMENT_OPTIONS}
+                      scope={applyAllTeeth ? 'global' : 'per_tooth'}
+                      onScopeChange={(scope) => {
+                        if (scope === 'global') {
+                          setApplyAllTeeth(true);
+                          setIsMultiSelect(true);
+                          setSelectedTeeth([]);
+                          if (treatmentTypeValue) setGlobalTreatmentLabel(treatmentTypeValue);
+                        } else {
+                          setApplyAllTeeth(false);
+                          setGlobalTreatmentLabel(null);
+                        }
+                      }}
+                      onValueChange={(val) => {
+                        setTreatmentTypeValue(val);
+                        const match = TREATMENT_OPTIONS.find(opt => opt.name === val);
                         if (match) {
                           const isMulti = predefinedTreatments.some(pt => pt.name === match.name && pt.multiTooth);
                           setActiveTreatment({ name: match.name, defaultPrice: match.price, multiTooth: isMulti });
+                          const count = Math.max(1, applyAllTeeth ? 32 : selectedTeeth.length);
+                          setPriceValue((match.price || 0) * count);
                         }
                       }}
                     />
@@ -2116,11 +2105,6 @@ export function PatientProfile() {
                         {applyAllTeeth ? '32 dents sélectionnées' : `${selectedTeeth.length} dents sélectionnées`}
                       </p>
                     )}
-                    <datalist id="all_treatments_list">
-                      {Array.from(new Set([...predefinedTreatments.map(t => t.name), ...TREATMENT_OPTIONS.map(o => o.name)])).map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
                   </div>
                   
                   <div className="space-y-2">
@@ -2166,62 +2150,7 @@ export function PatientProfile() {
                     )}
                   </div>
                   
-                  <div className="space-y-2">
-                    <Label htmlFor="amount_paid">Montant payé (DH)</Label>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        id="amount_paid"
-                        name="amount_paid"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={isAmountFocused && amountPaid === 0 ? '' : String(amountPaid || 0)}
-                        onChange={(e) => {
-                          const val = e.currentTarget.value;
-                          setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
-                        }}
-                        onFocus={() => setIsAmountFocused(true)}
-                        onBlur={(e) => {
-                          setIsAmountFocused(false);
-                          const val = e.currentTarget.value;
-                          setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
-                        }}
-                        placeholder="0"
-                        className={`${amountPaid === 0 && !isAmountFocused ? 'text-gray-400' : ''}`}
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => {
-                          setAmountPaid(priceValue);
-                        }}
-                      >
-                        Payer tout
-                      </Button>
-                      <div className="flex items-center gap-1">
-                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.25)).toFixed(2)))}>25%</Button>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.50)).toFixed(2)))}>50%</Button>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setAmountPaid(Number(((priceValue * 0.75)).toFixed(2)))}>75%</Button>
-                      </div>
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      Reste à payer: <span className="font-medium">{formatCurrency(Math.max(0, priceValue - amountPaid))} DH</span>
-                    </div>
-                  </div>
                   
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Statut</Label>
-                    <select 
-                      id="status" 
-                      name="status" 
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                      defaultValue={editingTreatment?.status || 'pending'}
-                    >
-                      <option value="pending">En attente</option>
-                      <option value="completed">Terminé</option>
-                      <option value="paid">Payé</option>
-                    </select>
-                  </div>
                 </div>
               </div>
               
@@ -2237,7 +2166,7 @@ export function PatientProfile() {
               </div>
               
               {/* Récapitulatif rapide */}
-              <div className="grid grid-cols-3 gap-2 text-sm text-muted-foreground">
+              <div className="grid grid-cols-2 gap-2 text-sm text-muted-foreground">
                 <div className="p-2 border rounded-md bg-gray-50">
                   <div className="text-xs">Dents</div>
                   <div className="font-medium">{applyAllTeeth ? 32 : selectedTeeth.length || 0}</div>
@@ -2245,10 +2174,6 @@ export function PatientProfile() {
                 <div className="p-2 border rounded-md bg-gray-50">
                   <div className="text-xs">Total</div>
                   <div className="font-medium">{formatCurrency(priceValue)} DH</div>
-                </div>
-                <div className="p-2 border rounded-md bg-gray-50">
-                  <div className="text-xs">Payé</div>
-                  <div className="font-medium">{formatCurrency(amountPaid)} DH</div>
                 </div>
               </div>
 
@@ -2276,287 +2201,6 @@ export function PatientProfile() {
           />
         </TabsContent>
 
-            {/* Formulaire d'ajout/édition de traitement */}
-            <Dialog open={showAddTreatment} onOpenChange={setShowAddTreatment}>
-              <DialogContent className="sm:max-w-[800px] md:max-w-[900px]">
-                <DialogHeader>
-                  <DialogTitle>
-                    {editingTreatment ? 'Modifier le traitement' : 'Ajouter un traitement'}
-                  </DialogTitle>
-                  <DialogDescription>
-                    {editingTreatment 
-                      ? 'Modifiez les détails du traitement.' 
-                      : 'Remplissez les détails du nouveau traitement.'}
-                  </DialogDescription>
-                </DialogHeader>
-                <form onSubmit={handleSubmitTreatment} className="space-y-4" id="treatment-form">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-4">
-                      {/* Affichage des dents sélectionnées */}
-                      <div className="space-y-2">
-                        <Label>Dent{selectedTeeth.length !== 1 ? 's' : ''} sélectionnée{selectedTeeth.length !== 1 ? 's' : ''}</Label>
-                        <div className="min-h-12 p-3 border rounded-md bg-gray-50">
-                          {selectedTeeth.length > 0 ? (
-                            <div className="flex flex-wrap gap-2">
-                              {[...selectedTeeth].sort((a, b) => a - b).map(tooth => (
-                                <div key={tooth} className="relative">
-                                  <div className="flex items-center justify-center w-10 h-10 rounded-full border-2 border-blue-500 bg-white shadow-sm">
-                                    <span className="text-sm font-bold text-blue-700">{tooth}</span>
-                                  </div>
-                                  <Button 
-                                    type="button"
-                                    variant="ghost" 
-                                    size="icon"
-                                    className="absolute -top-2 -right-2 h-5 w-5 p-0 rounded-full bg-red-500 hover:bg-red-600 text-white text-xs"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSelectedTeeth(prev => prev.filter(t => t !== tooth));
-                                    }}
-                                  >
-                                    ×
-                                  </Button>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-center h-10 text-sm text-muted-foreground">
-                              Aucune dent sélectionnée
-                            </div>
-                          )}
-                          <input 
-                            type="hidden" 
-                            name="tooth_number" 
-                            value={selectedTeeth.length > 0 ? selectedTeeth[0] : ''} 
-                            required 
-                          />
-                          {/* Ajouter manuellement une dent pour la sélection multiple (dialogue 2) */}
-                          <div className="mt-3 flex items-center gap-2">
-                            <Input
-                              id="tooth_add_2"
-                              type="number"
-                              placeholder="Numéro FDI (ex: 24)"
-                              className="w-40"
-                              onKeyDown={(e) => {
-                                if ((e as React.KeyboardEvent<HTMLInputElement>).key === 'Enter') {
-                                  e.preventDefault();
-                                  const el = e.target as HTMLInputElement;
-                                  addToothToSelection(parseInt(el.value, 10));
-                                  el.value = '';
-                                }
-                              }}
-                            />
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                const el = document.getElementById('tooth_add_2') as HTMLInputElement | null;
-                                if (el) {
-                                  addToothToSelection(parseInt(el.value, 10));
-                                  el.value = '';
-                                }
-                              }}
-                            >
-                              Ajouter une dent
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Traitements prédéfinis */}
-                      <div className="space-y-2">
-                        <Label>Traitements pour toutes les dents</Label>
-                        <div className="grid grid-cols-2 gap-2">
-                          {predefinedTreatments.map((treatment) => (
-                            <Button
-                              key={treatment.name}
-                              type="button"
-                              variant="outline"
-                              className={`text-left justify-start h-auto py-2 px-3 text-sm border ${treatment.color} hover:opacity-90`}
-                              onClick={(e) => {
-                                // Remplir le type
-                                const form = (e.currentTarget.closest('form')) as HTMLFormElement | null;
-                                if (form) {
-                                  const input = form.querySelector('input[name="treatment_type"]') as HTMLInputElement | null;
-                                  if (input) input.value = treatment.name;
-                                }
-                                if (treatment.multiTooth) setIsMultiSelect(true);
-                                setActiveTreatment({ name: treatment.name, defaultPrice: treatment.defaultPrice as number, multiTooth: treatment.multiTooth });
-                                const count = Math.max(1, selectedTeeth.length);
-                                setPriceValue(((treatment.defaultPrice as number) || 0) * count);
-                                if (treatment.multiTooth) setGlobalTreatmentLabel(treatment.name);
-                                if (treatment.multiTooth) setApplyAllTeeth(true);
-                              }}
-                            >
-                              {treatment.name}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="treatment_type">Type de traitement</Label>
-                      <Input 
-                        id="treatment_type" 
-                        name="treatment_type" 
-                        list="all_treatments_list_2"
-                        defaultValue={editingTreatment?.treatment_type || ''}
-                        required 
-                        onChange={(e) => {
-                          const value = e.currentTarget.value || '';
-                          const match = TREATMENT_OPTIONS.find(opt => opt.name === value);
-                          if (match) {
-                            const isMulti = predefinedTreatments.some(pt => pt.name === match.name && pt.multiTooth);
-                            setActiveTreatment({ name: match.name, defaultPrice: match.price, multiTooth: isMulti });
-                          }
-                        }}
-                      />
-                      {selectedTeeth.length > 1 && (
-                        <p className="text-xs text-muted-foreground">{selectedTeeth.length} dents sélectionnées</p>
-                      )}
-                      <datalist id="all_treatments_list_2">
-                        {Array.from(new Set([...predefinedTreatments.map(t => t.name), ...TREATMENT_OPTIONS.map(o => o.name)])).map((name) => (
-                          <option key={name} value={name} />
-                        ))}
-                      </datalist>
-                    </div>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="treatment_date">Date</Label>
-                      <Input 
-                        id="treatment_date" 
-                        name="treatment_date" 
-                        type="date" 
-                        defaultValue={editingTreatment?.treatment_date || new Date().toISOString().split('T')[0]}
-                        required 
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="price">Prix total (DH)</Label>
-                      <div className="flex items-center gap-2">
-                        <Input 
-                          id="price" 
-                          name="price" 
-                          type="number" 
-                          step="0.01" 
-                          min="0"
-                          value={isPriceFocused && priceValue === 0 ? ('' as unknown as number) : (priceValue as number)}
-                          onChange={(e) => {
-                            const val = e.currentTarget.value;
-                            setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
-                          }}
-                          onFocus={() => setIsPriceFocused(true)}
-                          onBlur={(e) => {
-                            setIsPriceFocused(false);
-                            const val = e.currentTarget.value;
-                            setPriceValue(val === '' ? 0 : (parseFloat(val) || 0));
-                          }}
-                          placeholder="0"
-                          className={`${priceValue === 0 && !isPriceFocused ? 'text-gray-400' : ''}`}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => {
-                            if (activeTreatment) {
-                              const count = Math.max(1, selectedTeeth.length);
-                              setPriceValue((activeTreatment.defaultPrice || 0) * count);
-                            } else if (editingTreatment?.price) {
-                              setPriceValue(editingTreatment.price);
-                            }
-                          }}
-                        >
-                          Par défaut
-                        </Button>
-                      </div>
-                      {selectedTeeth.length > 1 && (
-                        <p className="text-xs text-muted-foreground">≈ {(priceValue / selectedTeeth.length).toFixed(2)} DH / dent</p>
-                      )}
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="amount_paid">Montant payé (DH)</Label>
-                      <div className="flex items-center gap-2">
-                        <Input 
-                          id="amount_paid" 
-                          name="amount_paid" 
-                          type="number" 
-                          step="0.01" 
-                          min="0"
-                          value={isAmountFocused && amountPaid === 0 ? ('' as unknown as number) : (amountPaid as number)}
-                          onChange={(e) => {
-                            const val = e.currentTarget.value;
-                            setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
-                          }}
-                          onFocus={() => setIsAmountFocused(true)}
-                          onBlur={(e) => {
-                            setIsAmountFocused(false);
-                            const val = e.currentTarget.value;
-                            setAmountPaid(val === '' ? 0 : (parseFloat(val) || 0));
-                          }}
-                          placeholder="0"
-                          className={`${amountPaid === 0 && !isAmountFocused ? 'text-gray-400' : ''}`}
-                        />
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => {
-                            setAmountPaid(priceValue);
-                          }}
-                        >
-                          Payer tout
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Reste à payer (DH)</Label>
-                      <div className="p-2 border rounded-md bg-gray-50">
-                        {formatCurrency(Math.max(0, priceValue - amountPaid))}
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Statut</Label>
-                    <select 
-                      id="status"
-                      name="status" 
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                      defaultValue={editingTreatment?.status || 'pending'}
-                    >
-                      <option value="pending">En attente</option>
-                      <option value="completed">Terminé</option>
-                      <option value="paid">Payé</option>
-                    </select>
-                  </div>
-                  
-                  <div className="space-y-2">
-                    <Label htmlFor="notes">Notes</Label>
-                    <Textarea 
-                      id="notes" 
-                      name="notes" 
-                      rows={3} 
-                      defaultValue={editingTreatment?.notes || ''}
-                    />
-                  </div>
-                  
-                  <DialogFooter>
-                    <Button 
-                      type="button" 
-                      variant="outline" 
-                      onClick={() => {
-                        setShowAddTreatment(false);
-                        setEditingTreatment(null);
-                      }}
-                    >
-                      Annuler
-                    </Button>
-                    <Button type="submit">
-                      {editingTreatment ? 'Mettre à jour' : 'Ajouter'}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
 
             {/* Onglet Plan FDI */}
 
