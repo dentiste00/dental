@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { NavLink } from "react-router-dom";
 import { 
   Users, 
@@ -39,15 +39,56 @@ const navigation = [
 
 export function Sidebar() {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+
+  const toggleSidebar = () => {
+    setIsCollapsed(!isCollapsed);
+  };
+
+  // Fermer le sidebar quand on clique en dehors
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (sidebarRef.current && !sidebarRef.current.contains(event.target as Node) && !isCollapsed) {
+        setIsCollapsed(true);
+      }
+    };
+
+    if (!isCollapsed) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+      };
+    }
+  }, [isCollapsed]);
+
+  const handleSidebarClick = (e: React.MouseEvent) => {
+    // Empêcher la propagation si c'est un NavLink ou Button
+    if ((e.target as HTMLElement).closest('a, button')) {
+      return;
+    }
+    toggleSidebar();
+  };
 
   return (
-    <div className={cn(
-      "bg-card border-r transition-all duration-300 ease-in-out flex flex-col",
-      isCollapsed ? "w-16" : "w-64"
-    )}>
+    <div
+      ref={sidebarRef}
+      className={cn(
+        "bg-card border-r transition-all duration-300 ease-in-out flex flex-col cursor-pointer select-none",
+        "hover:shadow-lg hover:border-primary/20",
+        isCollapsed ? "w-16" : "w-64"
+      )}
+      onClick={handleSidebarClick}
+    >
       {/* Header */}
       <div className="p-4 border-b flex items-center justify-between">
-        {!isCollapsed && (
+        {isCollapsed ? (
+          <div className="flex items-center justify-center w-full">
+            <div className="w-8 h-8 bg-gradient-to-br from-primary to-accent rounded-lg flex items-center justify-center hover:scale-110 transition-transform duration-200 cursor-pointer">
+              <span className="text-primary-foreground font-bold text-sm">🦷</span>
+            </div>
+          
+          </div>
+        ) : (
           <div className="flex items-center space-x-2">
             <div className="w-8 h-8 bg-gradient-to-br from-primary to-accent rounded-lg flex items-center justify-center">
               <span className="text-primary-foreground font-bold text-sm">🦷</span>
@@ -58,8 +99,11 @@ export function Sidebar() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          className="h-8 w-8"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsCollapsed(!isCollapsed);
+          }}
+          className="h-8 w-8 hover:bg-primary/10"
         >
           {isCollapsed ? <Menu className="h-4 w-4" /> : <X className="h-4 w-4" />}
         </Button>
@@ -73,13 +117,15 @@ export function Sidebar() {
               to={item.href}
               className={({ isActive }) =>
                 cn(
-                  "flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                  "hover:bg-primary-light hover:text-primary",
+                  "flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200",
+                  "hover:bg-primary hover:text-primary-foreground hover:shadow-md hover:scale-105",
+                  "active:scale-95 cursor-pointer",
                   isActive
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground"
+                    ? "bg-primary text-primary-foreground shadow-sm scale-105"
+                    : "text-muted-foreground hover:text-primary-foreground"
                 )
               }
+              onClick={(e) => e.stopPropagation()}
             >
               <item.icon className={cn("h-5 w-5 flex-shrink-0", isCollapsed ? "" : "mr-3")} />
               {!isCollapsed && (
@@ -100,13 +146,15 @@ export function Sidebar() {
                     to={subItem.href}
                     className={({ isActive }) =>
                       cn(
-                        "flex items-center rounded-lg px-3 py-2 text-xs font-medium transition-colors",
-                        "hover:bg-primary-light/50 hover:text-primary",
+                        "flex items-center rounded-lg px-3 py-2 text-xs font-medium transition-all duration-200",
+                        "hover:bg-primary/20 hover:text-primary hover:shadow-sm hover:scale-105",
+                        "active:scale-95 cursor-pointer",
                         isActive
-                          ? "bg-primary/10 text-primary"
-                          : "text-muted-foreground"
+                          ? "bg-primary/20 text-primary scale-105"
+                          : "text-muted-foreground hover:text-primary"
                       )
                     }
+                    onClick={(e) => e.stopPropagation()}
                   >
                     <span>{subItem.name}</span>
                   </NavLink>
@@ -118,18 +166,18 @@ export function Sidebar() {
       </nav>
 
       {/* Footer */}
-      <div className="p-4 border-t">
+      <div className="p-4 border-t hover:bg-accent/50 transition-colors duration-200 cursor-pointer">
         <div className={cn(
           "flex items-center",
           isCollapsed ? "justify-center" : "space-x-3"
         )}>
-          <div className="w-8 h-8 bg-accent rounded-full flex items-center justify-center">
+          <div className="w-8 h-8 bg-accent rounded-full flex items-center justify-center hover:scale-110 transition-transform duration-200">
             <span className="text-accent-foreground font-medium text-sm">❤️</span>
           </div>
           {!isCollapsed && (
             <div className="flex-1">
-              <p className="text-sm font-medium text-foreground">🌸Dr IKRAM 🌸</p>
-              <p className="text-xs text-muted-foreground">la Meilleure Dentiste du Monde </p>
+              <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">🌸Dr IKRAM 🌸</p>
+              <p className="text-xs text-muted-foreground hover:text-muted-foreground/80 transition-colors">la Meilleure Dentiste </p>
             </div>
           )}
         </div>
