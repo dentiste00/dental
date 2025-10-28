@@ -1424,18 +1424,6 @@ export function PatientProfile() {
           >
             Paiements
           </TabsTrigger>
-          <TabsTrigger 
-            value="documents" 
-            className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
-          >
-            Documents
-          </TabsTrigger>
-          <TabsTrigger 
-            value="imaging" 
-            className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
-          >
-            Imagerie
-          </TabsTrigger>
         </TabsList>
 
         {/* Onglet Médical */}
@@ -2201,9 +2189,6 @@ export function PatientProfile() {
           />
         </TabsContent>
 
-
-            {/* Onglet Plan FDI */}
-
             {/* Onglet Rendez-vous */}
             <TabsContent value="appointments" className="space-y-4">
               <Card>
@@ -2303,132 +2288,6 @@ export function PatientProfile() {
               <PatientPayments patientId={id!} />
             </TabsContent>
 
-            {/* Onglet Documents */}
-            <TabsContent value="documents" className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Documents médicaux</CardTitle>
-                  <CardDescription>Ordonnances, résultats, certificats</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="mb-4">
-                    <Dialog open={openNewDoc} onOpenChange={setOpenNewDoc}>
-                      <DialogTrigger asChild>
-                        <Button>Ajouter un document</Button>
-                      </DialogTrigger>
-                      <DialogContent>
-                        <DialogHeader>
-                          <DialogTitle>Ajouter un document</DialogTitle>
-                          <DialogDescription>Téléchargez un fichier et enregistrez-le dans le dossier du patient.</DialogDescription>
-                        </DialogHeader>
-                        <form onSubmit={handleAddDocument} className="space-y-4">
-                          <div className="space-y-2">
-                            <Label htmlFor="doc-file">Fichier</Label>
-                            <Input id="doc-file" name="doc-file" type="file" required />
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                              <Label htmlFor="doc-name">Nom du document</Label>
-                              <Input id="doc-name" name="doc-name" placeholder="Ex: Ordonnance..." />
-                            </div>
-                            <div className="space-y-2">
-                              <Label htmlFor="doc-type">Type</Label>
-                              <Input id="doc-type" name="doc-type" placeholder="Ex: Ordonnance, Résultat..." />
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <Label htmlFor="doc-date">Date</Label>
-                            <Input id="doc-date" name="doc-date" type="date" defaultValue={new Date().toISOString().split('T')[0]} />
-                          </div>
-                          <div className="flex justify-end gap-3">
-                            <Button type="button" variant="outline" onClick={() => setOpenNewDoc(false)}>Annuler</Button>
-                            <Button type="submit">Enregistrer</Button>
-                          </div>
-                        </form>
-                      </DialogContent>
-                    </Dialog>
-                  </div>
-                  <div className="space-y-4">
-                    {patientDocuments.length > 0 ? patientDocuments.map((doc) => (
-                      <div
-                        key={doc.id}
-                        className="flex items-center justify-between p-4 border rounded-lg"
-                      >
-                        <div className="flex items-center gap-3">
-                          <FileText className="h-5 w-5 text-muted-foreground" />
-                          <div>
-                            <p className="font-medium">{doc.document_name}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {(doc.document_type || 'Document')} - {new Date(doc.date).toLocaleDateString('fr-FR')}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Button variant="ghost" size="icon" title="Télécharger" onClick={() => { /* open public URL if needed - left as placeholder */ }}>
-                            <Download className="h-4 w-4" />
-                          </Button>
-                          <Button variant="ghost" size="icon" title="Supprimer" onClick={() => handleDeleteDocument(doc as any)}>
-                            <X className="h-4 w-4 text-destructive" />
-                          </Button>
-                        </div>
-                      </div>
-                    )) : (
-                      <div className="text-center py-8 text-muted-foreground">Aucun document enregistré</div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            {/* Onglet Imagerie */}
-            <TabsContent value="imaging" className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <CardTitle>Traitements dentaires</CardTitle>
-                      <CardDescription>Liste des traitements effectués</CardDescription>
-                    </div>
-                    <Button onClick={() => {
-                      setEditingTreatment(null);
-                      setSelectedTeeth([]);
-                      setShowAddTreatment(true);
-                    }}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      Nouveau traitement
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="mb-2">
-                    <h4 className="font-medium">Télécharger une image</h4>
-                  </div>
-                  <form onSubmit={handleUploadImage} className="space-y-4">
-                    <div>
-                      <Label>Type d'examen</Label>
-                      <Input placeholder="Ex: Radiographie thorax" />
-                    </div>
-                    <div>
-                      <Label>Date de l'examen</Label>
-                      <Input type="date" />
-                    </div>
-                    <div>
-                      <Label>Fichier image</Label>
-                      <Input type="file" accept="image/*" />
-                    </div>
-                    <div>
-                      <Label>Notes</Label>
-                      <Textarea placeholder="Notes sur l'examen..." />
-                    </div>
-                    <Button type="submit" className="w-full">
-                      Télécharger l'image
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            
           </Tabs>
             
           {/* Boîte de dialogue de confirmation de suppression */}
