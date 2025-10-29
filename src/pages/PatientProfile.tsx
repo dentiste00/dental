@@ -152,73 +152,17 @@ export function PatientProfile() {
 
   // Agrégation des traitements pour l'historique (comme dans DentalChartWithTable)
   const aggregatedTreatments = useMemo(() => {
-    // Ne créer une ligne globale que si une entrée globale (tooth_number === 0) existe pour ce type
-    let rows = [...dentalTreatments];
-    const typesWithGlobalRow = Array.from(
-      new Set(
-        rows
-          .filter(r => r.tooth_number === 0 && !!r.treatment_type)
-          .map(r => r.treatment_type)
-      )
-    );
-
-    if (typesWithGlobalRow.length === 0) {
-      return rows;
-    }
-
-    let aggregatedRows: DentalTreatment[] = [];
-
-    typesWithGlobalRow.forEach((treatmentType) => {
-      const matchingTreatments = rows.filter(r => {
-        if (treatmentType === 'Blanchiment par gouttières') {
-          return r.treatment_type === 'Blanchiment par gouttières';
-        } else if (treatmentType === 'Blanchiment') {
-          return r.treatment_type === 'Blanchiment';
-        } else if (treatmentType === 'Bridge zircone') {
-          return r.treatment_type === 'Bridge zircone';
-        } else if (treatmentType === 'Bridge') {
-          return r.treatment_type === 'Bridge';
-        } else {
-          return r.treatment_type === treatmentType || r.treatment_type.includes(treatmentType);
-        }
+    return [...dentalTreatments]
+      .map(t => ({
+        ...t,
+        price: t.price != null ? Number(t.price) : undefined,
+        amount_paid: t.amount_paid != null ? Number(t.amount_paid) : undefined,
+      }))
+      .sort((a, b) => {
+        const dateA = new Date(a.treatment_date || a.created_at || '').getTime();
+        const dateB = new Date(b.treatment_date || b.created_at || '').getTime();
+        return dateB - dateA;
       });
-
-      if (matchingTreatments.length > 0) {
-        const priceSum = matchingTreatments.reduce((s, r) => s + (r.price || 0), 0);
-        const mostRecent = matchingTreatments[0];
-
-        const globalRow: DentalTreatment = {
-          id: `global-${treatmentType}-${mostRecent.id}`,
-          patient_id: mostRecent.patient_id,
-          tooth_number: 0,
-          treatment_type: treatmentType,
-          treatment_date: mostRecent.treatment_date,
-          notes: `Traitement global (${matchingTreatments.length} dents)`,
-          price: priceSum,
-          amount_paid: matchingTreatments.reduce((s, r) => s + (r.amount_paid || 0), 0),
-          status: mostRecent.status,
-          created_at: mostRecent.created_at,
-          updated_at: mostRecent.updated_at,
-        };
-
-        aggregatedRows.push(globalRow);
-        rows = rows.filter(r => {
-          if (treatmentType === 'Blanchiment par gouttières') {
-            return r.treatment_type !== 'Blanchiment par gouttières';
-          } else if (treatmentType === 'Blanchiment') {
-            return r.treatment_type !== 'Blanchiment';
-          } else if (treatmentType === 'Bridge zircone') {
-            return r.treatment_type !== 'Bridge zircone';
-          } else if (treatmentType === 'Bridge') {
-            return r.treatment_type !== 'Bridge';
-          } else {
-            return !r.treatment_type.includes(treatmentType);
-          }
-        });
-      }
-    });
-
-    return [...aggregatedRows, ...rows];
   }, [dentalTreatments]);
   
   // Traitements prédéfinis avec codes couleurs

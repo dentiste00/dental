@@ -6,7 +6,7 @@ import type { Patient } from "@/services/patientService";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
-import { Plus, Download, Search, X, ArrowLeft } from "lucide-react";
+import { Plus, Download, X, ArrowLeft } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -91,7 +91,6 @@ interface PatientPaymentsProps {
 export function PatientPayments({ patientId }: PatientPaymentsProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [searchTerm, setSearchTerm] = useState("");
   const [patient, setPatient] = useState<Patient | null>(null);
   const [showForm, setShowForm] = useState(false);
   
@@ -287,16 +286,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
     return 'pending';
   };
 
-  // Filtrer les paiements par terme de recherche
-  const filteredPayments = payments.filter(payment => {
-    const remainingAmount = calculateRemainingAmount(payment);
-    return (
-      payment.notes?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      formatAmount(payment.amount).includes(searchTerm) ||
-      formatAmount(payment.paidAmount || 0).includes(searchTerm) ||
-      formatAmount(remainingAmount).includes(searchTerm)
-    );
-  });
+  const filteredPayments = payments;
 
   if (isLoading) {
     return (
@@ -477,18 +467,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
             {payments.length} paiements au total • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
-        <div className="flex items-center space-x-2">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              type="search"
-              placeholder="Rechercher un paiement..."
-              className="pl-8 w-[200px] md:w-[300px]"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </div>
+        <div className="flex items-center space-x-2" />
       </div>
 
       {/* Statistiques des paiements */}
@@ -538,9 +517,7 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
             {filteredPayments.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                  {searchTerm ? 
-                    "Aucun paiement ne correspond à votre recherche" : 
-                    "Aucun traitement facturé trouvé pour ce patient"}
+                  Aucun traitement facturé trouvé pour ce patient
                 </TableCell>
               </TableRow>
             ) : (
