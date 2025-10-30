@@ -117,6 +117,78 @@ export function TransactionsPage() {
     }));
   };
 
+  const getStatusLabel = (status: string) => {
+    const statusLabels = {
+      paid: 'Payé',
+      pending: 'En attente',
+      cancelled: 'Annulé',
+      partially_paid: 'Partiellement payé'
+    } as const;
+
+    return statusLabels[status as keyof typeof statusLabels] || status;
+  };
+
+  const handleExport = () => {
+    if (patientTransactions.length === 0) {
+      return;
+    }
+
+    const headers = [
+      'Patient',
+      'Date',
+      'Montant total',
+      'Payé',
+      'Restant',
+      'Statut',
+      'Notes'
+    ];
+
+    const rows = patientTransactions.flatMap(patientTx => {
+      if (patientTx.payments.length === 0) {
+        return [[
+          patientTx.patientName,
+          '',
+          formatAmount(patientTx.totalAmount),
+          formatAmount(patientTx.totalPaid),
+          formatAmount(patientTx.totalAmount - patientTx.totalPaid),
+          getStatusLabel(patientTx.status),
+          ''
+        ]];
+      }
+
+      return patientTx.payments.map(payment => [
+        patientTx.patientName,
+        formatDate(payment.date),
+        formatAmount(payment.amount),
+        formatAmount(payment.paidAmount || 0),
+        formatAmount(
+          payment.remainingAmount !== undefined
+            ? payment.remainingAmount
+            : payment.amount - (payment.paidAmount || 0)
+        ),
+        getStatusLabel(payment.status),
+        payment.notes
+      ]);
+    });
+
+    const csvContent = [headers, ...rows]
+      .map(row => row.map(value => {
+        const stringValue = value === undefined || value === null ? '' : String(value);
+        return `"${stringValue.replace(/"/g, '""')}"`;
+      }).join(';'))
+      .join('\r\n');
+
+    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `transactions-${format(new Date(), 'yyyy-MM-dd')}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -135,7 +207,7 @@ export function TransactionsPage() {
           </p>
         </div>
         <div className="flex items-center space-x-2">
-          <Button variant="outline" size="sm" className="h-10">
+          <Button variant="outline" size="sm" className="h-10" onClick={handleExport} disabled={patientTransactions.length === 0}>
             <Download className="mr-2 h-4 w-4" />
             Exporter
           </Button>
