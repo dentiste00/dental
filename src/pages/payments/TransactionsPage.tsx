@@ -1,12 +1,10 @@
-import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { paymentService, type Payment } from "@/services/paymentService";
-import type { Patient } from "@/services/patientService";
-import { format, parseISO } from "date-fns";
+import React, { useMemo, useState } from "react";
+import type { DateRange } from "react-day-picker";
+import { format, parseISO, startOfDay, endOfDay } from "date-fns";
 import { fr } from "date-fns/locale";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Plus, Search, Filter, Download, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Plus, Search, Filter, Download, ChevronDown, ChevronRight, FileText, Calendar as CalendarIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -18,8 +16,10 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { useNavigate } from "react-router-dom";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
 import { usePayments } from "@/hooks/usePayments";
+import type { Payment } from "@/services/paymentService";
 
 // Composant pour afficher le badge de statut
 const StatusBadge = ({ status }: { status: string }) => {
@@ -49,7 +49,8 @@ interface PatientTransaction {
 export function TransactionsPage() {
   const navigate = useNavigate();
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
-  
+  const [exportRange, setExportRange] = useState<DateRange | undefined>();
+
   // Récupérer toutes les transactions via le hook connecté aux traitements
   const { payments: allPayments, isLoading } = usePayments();
 
@@ -128,6 +129,30 @@ export function TransactionsPage() {
     return statusLabels[status as keyof typeof statusLabels] || status;
   };
 
+  const exportRangeLabel = useMemo(() => {
+    if (exportRange?.from && exportRange?.to) {
+      return `${format(exportRange.from, 'dd MMM yyyy', { locale: fr })} — ${format(exportRange.to, 'dd MMM yyyy', { locale: fr })}`;
+    }
+
+    if (exportRange?.from) {
+      return format(exportRange.from, 'dd MMM yyyy', { locale: fr });
+    }
+
+    return 'Toutes les dates';
+  }, [exportRange]);
+
+  const isWithinSelectedRange = (dateString: string) => {
+    if (!exportRange?.from) {
+      return true;
+    }
+
+    const date = parseISO(dateString);
+    const from = startOfDay(exportRange.from);
+    const to = exportRange.to ? endOfDay(exportRange.to) : endOfDay(exportRange.from);
+
+    return date >= from && date <= to;
+  };
+
   const handleExport = () => {
     if (patientTransactions.length === 0) {
       return;
@@ -144,19 +169,13 @@ export function TransactionsPage() {
     ];
 
     const rows = patientTransactions.flatMap(patientTx => {
-      if (patientTx.payments.length === 0) {
-        return [[
-          patientTx.patientName,
-          '',
-          formatAmount(patientTx.totalAmount),
-          formatAmount(patientTx.totalPaid),
-          formatAmount(patientTx.totalAmount - patientTx.totalPaid),
-          getStatusLabel(patientTx.status),
-          ''
-        ]];
+      const filteredPayments = patientTx.payments.filter(payment => isWithinSelectedRange(payment.date));
+
+      if (filteredPayments.length === 0) {
+        return [];
       }
 
-      return patientTx.payments.map(payment => [
+      return filteredPayments.map(payment => [
         patientTx.patientName,
         formatDate(payment.date),
         formatAmount(payment.amount),
@@ -170,6 +189,10 @@ export function TransactionsPage() {
         payment.notes
       ]);
     });
+
+    if (rows.length === 0) {
+      return;
+    }
 
     const csvContent = [headers, ...rows]
       .map(row => row.map(value => {
@@ -207,6 +230,32 @@ export function TransactionsPage() {
           </p>
         </div>
         <div className="flex items-center space-x-2">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="sm" className="h-10">
+                <CalendarIcon className="mr-2 h-4 w-4" />
+                {exportRangeLabel}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar
+                locale={fr}
+                initialFocus
+                mode="range"
+                selected={exportRange}
+                onSelect={setExportRange}
+                numberOfMonths={1}
+              />
+              <div className="flex items-center justify-between border-t p-2">
+                <Button variant="ghost" size="sm" onClick={() => setExportRange(undefined)}>
+                  Réinitialiser
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Sélectionnez une date de début et de fin
+                </span>
+              </div>
+            </PopoverContent>
+          </Popover>
           <Button variant="outline" size="sm" className="h-10" onClick={handleExport} disabled={patientTransactions.length === 0}>
             <Download className="mr-2 h-4 w-4" />
             Exporter
