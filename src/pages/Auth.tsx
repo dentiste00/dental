@@ -25,11 +25,13 @@ export default function Auth() {
   };
 
   useEffect(() => {
-    // Si déjà connecté (cookie JWT), rediriger
-    fetchJson<{ id: string; username: string; role: string }>("/api/auth/me", {
+    // Si déjà connecté (cookie JWT), rediriger sans bruiter la console.
+    fetchJson<{ id?: string; username?: string; role?: string }>("/api/auth/session", {
       headers: { "X-Skip-Auth-Redirect": "1" }
     })
-      .then(() => navigate("/appointments"))
+      .then((session) => {
+        if (session?.id) navigate("/appointments");
+      })
       .catch(() => {});
   }, [navigate]);
 

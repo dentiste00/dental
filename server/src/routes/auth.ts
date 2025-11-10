@@ -3,19 +3,34 @@ import { prisma } from '../db';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, authOptional } from '../middleware/auth';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
 const TOKEN_TTL = 60 * 60 * 24 * 7; // 7 days
 
+const cookieSameSite = (() => {
+  const raw = (process.env.COOKIE_SAMESITE || '').toLowerCase();
+  if (['lax', 'strict', 'none'].includes(raw)) return raw as 'lax' | 'strict' | 'none';
+  return process.env.NODE_ENV === 'production' ? 'none' : 'lax';
+})();
+
+const cookieSecure = (() => {
+  if (typeof process.env.COOKIE_SECURE === 'string') {
+    return process.env.COOKIE_SECURE.toLowerCase() === 'true';
+  }
+  return process.env.NODE_ENV === 'production';
+})();
+
+const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+
 const buildCookieOptions = (withMaxAge = false) => {
-  const isProd = process.env.NODE_ENV === 'production';
   const base = {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
+    sameSite: cookieSameSite,
+    secure: cookieSecure,
     path: '/',
+    ...(cookieDomain ? { domain: cookieDomain } : {}),
   } as const;
   return withMaxAge ? { ...base, maxAge: TOKEN_TTL * 1000 } : base;
 };
@@ -66,6 +81,14 @@ router.get('/me', authMiddleware(), async (req, res) => {
   }
   const payload = { id: String(u.id), username: String(u.username || ''), role: String(u.role || '') };
   return res.status(200).json(payload);
+});
+
+router.get('/session', authOptional(), async (req, res) => {
+  const u = (req as any).user as { id?: string; username?: string; role?: string } | undefined;
+  if (!u?.id) {
+    return res.status(200).json({ id: null });
+  }
+  return res.status(200).json({ id: String(u.id), username: u.username, role: u.role });
 });
 
 // POST /api/auth/change-password
