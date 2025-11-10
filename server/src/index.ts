@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import pinoHttp from 'pino-http';
 import { prisma } from './db';
 import { router as patientsRouter } from './routes/patients';
@@ -13,12 +14,14 @@ import { router as paymentsRouter } from './routes/payments';
 import { router as fdiRouter } from './routes/fdi';
 import { router as insuranceRouter } from './routes/insurance';
 import { router as globalPlanRouter } from './routes/globalPlan';
+import { router as authRouter } from './routes/auth';
 
 const app = express();
 
 app.use(helmet());
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
+app.use(cookieParser());
 app.use(pinoHttp());
 
 // Health check endpoint
@@ -42,6 +45,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Routes
+app.use('/api/auth', authRouter);
 app.use('/api/patients', patientsRouter);
 app.use('/api/appointments', appointmentsRouter);
 app.use('/api/documents', documentsRouter);

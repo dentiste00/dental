@@ -1,12 +1,15 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { DollarSign, TrendingUp, Clock, User, Plus, Calendar } from "lucide-react";
-import { usePayments, TimeRange } from "@/hooks/usePayments";
-import { format, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isToday, isYesterday } from "date-fns";
+import { DollarSign, TrendingUp, Clock, User, Plus, Calendar as CalendarIcon } from "lucide-react";
+import { usePayments } from "@/hooks/usePayments";
+import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
-import { useState } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useMemo, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { DateRange } from "react-day-picker";
 
 // Composant pour afficher la variation avec une flèche
 const TrendIndicator = ({ value, isPositive }: { value: number; isPositive: boolean }) => (
@@ -17,8 +20,13 @@ const TrendIndicator = ({ value, isPositive }: { value: number; isPositive: bool
 
 export function PaymentsOverview() {
   const navigate = useNavigate();
-  const [timeRange, setTimeRange] = useState<TimeRange>('month');
-  const { payments, stats, isLoading, refetch } = usePayments(undefined, timeRange);
+  const [dateRange, setDateRange] = useState<DateRange | undefined>();
+  const hasCustomRange = Boolean(dateRange?.from || dateRange?.to);
+  const { payments, stats, isLoading, refetch } = usePayments(
+    undefined,
+    'all',
+    { start: dateRange?.from, end: dateRange?.to }
+  );
 
   // Formater le montant en MAD
   const formatAmount = (amount: number) => {
@@ -67,38 +75,31 @@ export function PaymentsOverview() {
     }
   };
 
-  // Mettre à jour les données quand la période change
-  const handleTimeRangeChange = (value: string) => {
-    setTimeRange(value as TimeRange);
-    // Le hook usePayments se mettra automatiquement à jour
-  };
-
-  // Obtenir la plage de dates en texte lisible
-  const getDateRangeText = (range: TimeRange) => {
-    const now = new Date();
-    
-    switch (range) {
-      case 'today':
-        return `Aujourd'hui (${format(now, 'd MMMM yyyy', { locale: fr })})`;
-      case 'yesterday':
-        const yesterday = subDays(now, 1);
-        return `Hier (${format(yesterday, 'd MMMM yyyy', { locale: fr })})`;
-      case 'week': {
-        const start = startOfWeek(now, { locale: fr });
-        const end = endOfWeek(now, { locale: fr });
-        return `Cette semaine (${format(start, 'd MMM', { locale: fr })} - ${format(end, 'd MMM yyyy', { locale: fr })})`;
+  // En-tête texte de période / calendrier
+  const headerRangeText = useMemo(() => {
+    if (hasCustomRange) {
+      if (dateRange?.from && dateRange?.to) {
+        return `Du ${format(dateRange.from, 'd MMM yyyy', { locale: fr })} au ${format(dateRange.to, 'd MMM yyyy', { locale: fr })}`;
       }
-      case 'month':
-        return `Ce mois-ci (${format(now, 'MMMM yyyy', { locale: fr })})`;
-      case 'year':
-        return `Cette année (${format(now, 'yyyy', { locale: fr })})`;
-      default:
-        return 'Toutes les périodes';
+      if (dateRange?.from) return `Depuis le ${format(dateRange.from, 'd MMM yyyy', { locale: fr })}`;
+      if (dateRange?.to) return `Jusqu'au ${format(dateRange.to, 'd MMM yyyy', { locale: fr })}`;
     }
-  };
+    return 'Toutes les périodes';
+  }, [dateRange, hasCustomRange]);
+
+  // Appliquer filtre calendrier côté client pour l'affichage
+  const displayedPayments = useMemo(() => {
+    if (!hasCustomRange) return payments;
+    return payments.filter((p) => {
+      const d = new Date(p.date).getTime();
+      const fromOk = dateRange?.from ? d >= new Date(dateRange.from).setHours(0,0,0,0) : true;
+      const toOk = dateRange?.to ? d <= new Date(dateRange.to).setHours(23,59,59,999) : true;
+      return fromOk && toOk;
+    });
+  }, [payments, hasCustomRange, dateRange]);
 
   // Calculer le total des montants restants à payer
-  const totalRemaining = payments.reduce((sum, payment) => {
+  const totalRemaining = displayedPayments.reduce((sum, payment) => {
     const remaining = payment.remainingAmount || (payment.amount - (payment.paidAmount || 0));
     return sum + (remaining > 0 ? remaining : 0);
   }, 0);
@@ -132,8 +133,59 @@ export function PaymentsOverview() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <div className="space-y-2">
+            <Skeleton className="h-6 w-64" />
+            <Skeleton className="h-4 w-96" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-48" />
+            <Skeleton className="h-10 w-40" />
+          </div>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Card key={i}>
+              <CardHeader className="pb-2">
+                <Skeleton className="h-4 w-24" />
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <Skeleton className="h-8 w-28" />
+                <Skeleton className="h-3 w-40" />
+                <Skeleton className="h-3 w-32" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <Skeleton className="h-5 w-40" />
+            <div className="flex gap-2">
+              <Skeleton className="h-8 w-24" />
+              <Skeleton className="h-8 w-24" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="grid grid-cols-6 gap-4 items-center py-2">
+                  <div className="col-span-2 flex items-center gap-3">
+                    <Skeleton className="h-10 w-10 rounded-full" />
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-48" />
+                      <Skeleton className="h-3 w-40" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-6 w-24 rounded-full" />
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -144,24 +196,49 @@ export function PaymentsOverview() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Tableau de bord des paiements</h2>
           <p className="text-sm text-muted-foreground">
-            {getDateRangeText(timeRange)} • Paiements automatiquement liés aux traitements effectués
+            {headerRangeText} • Paiements automatiquement liés aux traitements effectués
           </p>
         </div>
-        <div className="flex items-center">
-          <Select value={timeRange} onValueChange={handleTimeRangeChange}>
-            <SelectTrigger className="w-[200px]">
-              <Calendar className="mr-2 h-4 w-4 text-muted-foreground" />
-              <SelectValue placeholder="Sélectionner une période" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="today">Aujourd'hui</SelectItem>
-              <SelectItem value="yesterday">Hier</SelectItem>
-              <SelectItem value="week">Cette semaine</SelectItem>
-              <SelectItem value="month">Ce mois-ci</SelectItem>
-              <SelectItem value="year">Cette année</SelectItem>
-              <SelectItem value="all">Toutes les périodes</SelectItem>
-            </SelectContent>
-          </Select>
+        <div className="flex items-center gap-2">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" className="h-10 px-4">
+                <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
+                {hasCustomRange
+                  ? (dateRange?.from && dateRange?.to
+                      ? `${format(dateRange.from, 'dd/MM/yyyy')} - ${format(dateRange.to, 'dd/MM/yyyy')}`
+                      : dateRange?.from
+                        ? format(dateRange.from, 'dd/MM/yyyy')
+                        : dateRange?.to
+                          ? format(dateRange.to, 'dd/MM/yyyy')
+                          : 'Toutes les périodes')
+                  : 'Filtrer par dates'}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar
+                mode="range"
+                selected={dateRange}
+                onSelect={(range) => setDateRange(range ?? undefined)}
+                numberOfMonths={2}
+                locale={fr}
+              />
+              {(dateRange?.from || dateRange?.to) && (
+                <div className="flex items-center justify-between px-4 py-2 border-t">
+                  <span className="text-sm text-muted-foreground">
+                    {dateRange?.from && dateRange?.to
+                      ? `Du ${format(dateRange.from, 'dd MMM yyyy', { locale: fr })} au ${format(dateRange.to, 'dd MMM yyyy', { locale: fr })}`
+                      : dateRange?.from
+                        ? `Depuis le ${format(dateRange.from, 'dd MMM yyyy', { locale: fr })}`
+                        : `Jusqu'au ${format(dateRange?.to!, 'dd MMM yyyy', { locale: fr })}`}
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => setDateRange(undefined)}>
+                    Réinitialiser
+                  </Button>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
 
@@ -241,7 +318,7 @@ export function PaymentsOverview() {
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {payments.slice(0, 5).map((payment) => (
+                  {displayedPayments.slice(0, 5).map((payment) => (
                     <tr 
                       key={payment.id} 
                       className="hover:bg-gray-50 cursor-pointer"

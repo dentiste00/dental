@@ -5,7 +5,7 @@ import {
   DialogContent,
 } from "@/components/ui/dialog";
 import { Input } from "./input";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 
@@ -48,48 +48,47 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
       try {
         const searchResults: SearchResult[] = [];
 
-        // Rechercher des patients
-        const { data: patients } = await supabase
-          .from('patients')
-          .select('id, first_name, last_name, phone')
-          .or(`first_name.ilike.%${query}%,last_name.ilike.%${query}%,phone.ilike.%${query}%`)
-          .limit(5);
+        // Rechercher des patients (API supporte ?search=)
+        const patients = await fetchJson<Array<{ id: string; first_name: string; last_name: string; phone?: string }>>(
+          `/api/patients?search=${encodeURIComponent(query)}`
+        );
+        (patients || []).slice(0, 5).forEach((patient) => {
+          searchResults.push({
+            id: patient.id,
+            type: 'patient',
+            title: `${patient.first_name} ${patient.last_name}`,
+            subtitle: patient.phone || undefined,
+            link: `/patients/${patient.id}`,
+          });
+        });
 
-        if (patients) {
-          patients.forEach(patient => {
+        // Rechercher des rendez-vous à venir et filtrer par nom de patient
+        const [allAppointments, allPatients] = await Promise.all([
+          fetchJson<Array<{ id: string; date: string; time: string; type: string; patient_id: string }>>('/api/appointments'),
+          fetchJson<Array<{ id: string; first_name: string; last_name: string }>>('/api/patients'),
+        ]);
+        const today = new Date().toISOString().split('T')[0];
+        const patientMap = new Map((allPatients || []).map((p) => [p.id, p]));
+        (allAppointments || [])
+          .filter((a) => a.date >= today)
+          .map((a) => ({
+            ...a,
+            patient: patientMap.get(a.patient_id),
+          }))
+          .filter((a) => {
+            const name = `${a.patient?.first_name || ''} ${a.patient?.last_name || ''}`.toLowerCase();
+            return name.includes(query.toLowerCase());
+          })
+          .slice(0, 5)
+          .forEach((appt) => {
             searchResults.push({
-              id: patient.id,
-              type: 'patient',
-              title: `${patient.first_name} ${patient.last_name}`,
-              subtitle: patient.phone || undefined,
-              link: `/patients/${patient.id}`
+              id: appt.id,
+              type: 'appointment',
+              title: `RDV - ${appt.patient?.first_name || ''} ${appt.patient?.last_name || ''}`.trim(),
+              subtitle: `${appt.date} à ${appt.time}`,
+              link: `/appointments`,
             });
           });
-        }
-
-        // Rechercher des rendez-vous
-        const { data: appointments } = await supabase
-          .from('appointments')
-          .select('id, date, time, type, patients(first_name, last_name)')
-          .gte('date', new Date().toISOString().split('T')[0])
-          .limit(5);
-
-        if (appointments) {
-          appointments
-            .filter((appt: any) => {
-              const patientName = `${appt.patients?.first_name || ''} ${appt.patients?.last_name || ''}`.toLowerCase();
-              return patientName.includes(query.toLowerCase());
-            })
-            .forEach((appt: any) => {
-              searchResults.push({
-                id: appt.id,
-                type: 'appointment',
-                title: `RDV - ${appt.patients?.first_name} ${appt.patients?.last_name}`,
-                subtitle: `${appt.date} à ${appt.time}`,
-                link: `/appointments`
-              });
-            });
-        }
 
         setResults(searchResults);
         setSelectedIndex(0);

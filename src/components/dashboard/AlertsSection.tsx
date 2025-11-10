@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, Bell, Clock, DollarSign } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface Alert {
@@ -24,77 +24,68 @@ export function AlertsSection() {
       const today = new Date().toISOString().split('T')[0];
 
       try {
-        // 1. Paiements en retard ou impayés
-        const { data: overduePayments } = await supabase
-          .from('payments')
-          .select('id, patient_id, total_amount, remaining_amount, patients(first_name, last_name)')
-          .or('status.eq.pending,status.eq.partially_paid')
-          .gt('remaining_amount', 0)
-          .limit(5);
+        // Charger données nécessaires une fois
+        const [payments, appointments, patients] = await Promise.all([
+          fetchJson<Array<{ id: string; patient_id: string; total_amount: number; remaining_amount: number; status: string }>>('/api/payments'),
+          fetchJson<Array<{ id: string; date: string; time: string; status: string; patient_id: string }>>('/api/appointments'),
+          fetchJson<Array<{ id: string; first_name: string; last_name: string }>>('/api/patients'),
+        ]);
+        const patientMap = new Map((patients || []).map(p => [p.id, p]));
 
-        if (overduePayments && overduePayments.length > 0) {
-          overduePayments.forEach((payment: any) => {
+        // 1. Paiements en retard ou impayés
+        (payments || [])
+          .filter(p => (p.status === 'pending' || p.status === 'partially_paid') && (p.remaining_amount || 0) > 0)
+          .slice(0, 5)
+          .forEach(payment => {
+            const pat = patientMap.get(payment.patient_id);
             alertsList.push({
               id: `payment-${payment.id}`,
               type: 'payment',
               title: 'Paiement en attente',
-              description: `${payment.patients?.first_name} ${payment.patients?.last_name} - ${payment.remaining_amount} DH restant`,
+              description: `${pat ? `${pat.first_name} ${pat.last_name}` : 'Patient'} - ${(payment.remaining_amount || 0)} DH restant`,
               link: `/payments`,
-              severity: payment.remaining_amount > 1000 ? 'high' : 'medium'
+              severity: (payment.remaining_amount || 0) > 1000 ? 'high' : 'medium'
             });
           });
-        }
 
         // 2. Rendez-vous non confirmés pour aujourd'hui
-        const { data: unconfirmedAppointments } = await supabase
-          .from('appointments')
-          .select('id, date, time, patient_id, patients(first_name, last_name)')
-          .eq('date', today)
-          .eq('status', 'pending')
-          .limit(5);
-
-        if (unconfirmedAppointments && unconfirmedAppointments.length > 0) {
-          unconfirmedAppointments.forEach((appt: any) => {
+        (appointments || [])
+          .filter(a => a.date === today && a.status === 'pending')
+          .slice(0, 5)
+          .forEach(appt => {
+            const pat = patientMap.get(appt.patient_id);
             alertsList.push({
               id: `appointment-${appt.id}`,
               type: 'appointment',
               title: 'Rendez-vous non confirmé',
-              description: `${appt.patients?.first_name} ${appt.patients?.last_name} à ${appt.time}`,
+              description: `${pat ? `${pat.first_name} ${pat.last_name}` : 'Patient'} à ${appt.time}`,
               link: `/appointments`,
               severity: 'high'
             });
           });
-        }
 
         // 3. Rendez-vous d'aujourd'hui qui approchent (dans moins de 2h)
         const now = new Date();
         const twoHoursLater = new Date(now.getTime() + 2 * 60 * 60 * 1000);
-        
-        const { data: upcomingAppointments } = await supabase
-          .from('appointments')
-          .select('id, date, time, patient_id, patients(first_name, last_name)')
-          .eq('date', today)
-          .eq('status', 'confirmed')
-          .limit(3);
-
-        if (upcomingAppointments && upcomingAppointments.length > 0) {
-          upcomingAppointments.forEach((appt: any) => {
+        (appointments || [])
+          .filter(a => a.date === today && a.status === 'confirmed')
+          .slice(0, 10)
+          .forEach(appt => {
             const [hours, minutes] = appt.time.split(':');
             const apptTime = new Date();
-            apptTime.setHours(parseInt(hours), parseInt(minutes), 0);
-            
+            apptTime.setHours(parseInt(hours), parseInt(minutes), 0, 0);
             if (apptTime <= twoHoursLater && apptTime > now) {
+              const pat = patientMap.get(appt.patient_id);
               alertsList.push({
                 id: `upcoming-${appt.id}`,
                 type: 'reminder',
                 title: 'Rendez-vous imminent',
-                description: `${appt.patients?.first_name} ${appt.patients?.last_name} dans moins de 2h`,
+                description: `${pat ? `${pat.first_name} ${pat.last_name}` : 'Patient'} dans moins de 2h`,
                 link: `/appointments`,
                 severity: 'medium'
               });
             }
           });
-        }
 
         return alertsList.slice(0, 5); // Limiter à 5 alertes
       } catch (error) {

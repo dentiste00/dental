@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { TrendingUp, TrendingDown, Users, Calendar, DollarSign, Activity } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/format";
 
@@ -36,56 +36,33 @@ export function PerformanceMetrics() {
       const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().split('T')[0];
 
       try {
-        // Revenus du mois actuel
-        const { data: currentRevenue } = await supabase
-          .from('payments')
-          .select('paid_amount')
-          .gte('date', currentMonthStart)
-          .eq('status', 'paid');
+        // Payments
+        const allPayments = await fetchJson<Array<{ paid_amount: number; date: string; status: string }>>('/api/payments');
+        const currentMonthRevenue = (allPayments || [])
+          .filter(p => p.status === 'paid' && p.date >= currentMonthStart)
+          .reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
+        const lastMonthRevenue = (allPayments || [])
+          .filter(p => p.status === 'paid' && p.date >= lastMonthStart && p.date <= lastMonthEnd)
+          .reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
 
-        const currentMonthRevenue = (currentRevenue || []).reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
+        // Patients
+        const allPatients = await fetchJson<Array<{ id: string; created_at: string }>>('/api/patients');
+        const currentPatients = (allPatients || []).filter(p => (p.created_at || '').slice(0, 10) >= currentMonthStart);
+        const lastPatients = (allPatients || []).filter(p => {
+          const d = (p.created_at || '').slice(0, 10);
+          return d >= lastMonthStart && d <= lastMonthEnd;
+        });
 
-        // Revenus du mois dernier
-        const { data: lastRevenue } = await supabase
-          .from('payments')
-          .select('paid_amount')
-          .gte('date', lastMonthStart)
-          .lte('date', lastMonthEnd)
-          .eq('status', 'paid');
+        // Appointments
+        const allAppointments = await fetchJson<Array<{ id: string; status: string; date: string }>>('/api/appointments');
+        const currentAppointments = (allAppointments || []).filter(a => a.date >= currentMonthStart);
+        const lastAppointments = (allAppointments || []).filter(a => a.date >= lastMonthStart && a.date <= lastMonthEnd);
 
-        const lastMonthRevenue = (lastRevenue || []).reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
+        const currentMonthAppointments = currentAppointments.length || 0;
+        const currentMonthCompleted = currentAppointments.filter(a => a.status === 'completed').length || 0;
 
-        // Patients du mois actuel
-        const { data: currentPatients } = await supabase
-          .from('patients')
-          .select('id')
-          .gte('created_at', currentMonthStart);
-
-        // Patients du mois dernier
-        const { data: lastPatients } = await supabase
-          .from('patients')
-          .select('id')
-          .gte('created_at', lastMonthStart)
-          .lte('created_at', lastMonthEnd);
-
-        // Rendez-vous du mois actuel
-        const { data: currentAppointments } = await supabase
-          .from('appointments')
-          .select('id, status')
-          .gte('date', currentMonthStart);
-
-        const currentMonthAppointments = currentAppointments?.length || 0;
-        const currentMonthCompleted = currentAppointments?.filter(a => a.status === 'completed').length || 0;
-
-        // Rendez-vous du mois dernier
-        const { data: lastAppointments } = await supabase
-          .from('appointments')
-          .select('id, status')
-          .gte('date', lastMonthStart)
-          .lte('date', lastMonthEnd);
-
-        const lastMonthAppointments = lastAppointments?.length || 0;
-        const lastMonthCompleted = lastAppointments?.filter(a => a.status === 'completed').length || 0;
+        const lastMonthAppointments = lastAppointments.length || 0;
+        const lastMonthCompleted = lastAppointments.filter(a => a.status === 'completed').length || 0;
 
         const currentCompletionRate = currentMonthAppointments > 0 
           ? (currentMonthCompleted / currentMonthAppointments) * 100 

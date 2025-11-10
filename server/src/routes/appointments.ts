@@ -23,6 +23,9 @@ router.get('/', async (req, res) => {
     const list = await prisma.appointments.findMany({
       where: Object.keys(where).length ? where : undefined,
       orderBy: [{ date: 'desc' }, { time: 'desc' }],
+      include: {
+        lateness_records: { orderBy: { recorded_at: 'desc' } }
+      },
       take: 1000,
     });
     res.json(list);
@@ -47,6 +50,33 @@ router.post('/', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const created = await prisma.appointments.create({ data: parsed.data });
   res.status(201).json(created);
+});
+
+// POST /api/appointments/:id/lateness
+const latenessSchema = z.object({ minutes: z.number().int().min(1).max(240), notes: z.string().optional() });
+router.post('/:id/lateness', async (req, res) => {
+  const { id } = req.params;
+  const parsed = latenessSchema.safeParse({
+    minutes: typeof req.body?.minutes === 'string' ? Number(req.body.minutes) : req.body?.minutes,
+    notes: req.body?.notes,
+  });
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid payload' });
+  try {
+    const appt = await prisma.appointments.findUnique({ where: { id } });
+    if (!appt) return res.status(404).json({ error: 'Appointment not found' });
+    const record = await prisma.lateness_records.create({
+      data: {
+        patient_id: appt.patient_id,
+        appointment_id: appt.id,
+        minutes: parsed.data.minutes,
+        notes: parsed.data.notes || null,
+      }
+    });
+    res.status(201).json(record);
+  } catch (e: any) {
+    console.error('[appointments] lateness create failed:', e);
+    res.status(500).json({ error: 'Failed to record lateness' });
+  }
 });
 
 // PUT /api/appointments/:id

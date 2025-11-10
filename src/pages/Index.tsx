@@ -1,18 +1,16 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 const Index = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Check if user is logged in, redirect to appointments
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        navigate("/appointments");
-      }
-    });
+    // Check if user is logged in (JWT cookie), redirect to appointments
+    fetchJson("/api/auth/me", { headers: { "X-Skip-Auth-Redirect": "1" } })
+      .then(() => navigate("/appointments"))
+      .catch(() => {});
   }, [navigate]);
 
   return (

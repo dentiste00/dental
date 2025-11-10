@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,22 +7,30 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 // Signup removed: no tabs needed
 import { useToast } from "@/hooks/use-toast";
 import { Eye, EyeOff } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { fetchJson } from "@/lib/api";
 
 export default function Auth() {
   const [username, setUsername] = useState("ikram");
   const [password, setPassword] = useState("jaddi95");
+  const [role, setRole] = useState<"doctor" | "assistant">("doctor");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
 
+  const rolePresets: Record<typeof role, { label: string; username: string; password: string }> = {
+    doctor: { label: "Docteur", username: "ikram", password: "jaddi95" },
+    assistant: { label: "Assistante", username: "assistante", password: "assistante" },
+  };
+
   useEffect(() => {
-    // Check if user is already logged in
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        navigate("/appointments");
-      }
-    });
+    // Si déjà connecté (cookie JWT), rediriger
+    fetchJson<{ id: string; username: string; role: string }>("/api/auth/me", {
+      headers: { "X-Skip-Auth-Redirect": "1" }
+    })
+      .then(() => navigate("/appointments"))
+      .catch(() => {});
   }, [navigate]);
 
   // Inscription désactivée
@@ -33,24 +40,13 @@ export default function Auth() {
     setLoading(true);
 
     try {
-      const email = `${username}@cabinet.com`;
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+      await fetchJson("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
       });
 
-      if (error) {
-        console.error('Erreur connexion:', error);
-        throw error;
-      }
-
-      if (data.user) {
-        toast({
-          title: "Connexion réussie!",
-          description: `Bienvenue ${data.user.user_metadata?.username || username}!`,
-        });
-        navigate("/appointments");
-      }
+      toast({ title: "Connexion réussie!", description: `Bienvenue ${username}!` });
+      navigate("/appointments");
     } catch (error: any) {
       console.error('Erreur connexion:', error);
 
@@ -84,6 +80,30 @@ export default function Auth() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSignIn} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="account-role">Type de compte</Label>
+              <Select
+                value={role}
+                onValueChange={(value) => {
+                  const nextRole = (value as typeof role) || "doctor";
+                  setRole(nextRole);
+                  const preset = rolePresets[nextRole];
+                  setUsername(preset.username);
+                  setPassword(preset.password);
+                }}
+              >
+                <SelectTrigger id="account-role">
+                  <SelectValue placeholder="Sélectionner un compte" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(rolePresets).map(([key, option]) => (
+                    <SelectItem key={key} value={key}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="signin-username">Identifiant</Label>
               <Input

@@ -7,6 +7,16 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model users {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username   String   @unique @db.VarChar(100)
+  email      String   @unique @db.VarChar(255)
+  password   String   @db.VarChar(255)
+  role       String   @default("doctor") @db.VarChar(50)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+}
+
 model patients {
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   first_name        String
@@ -30,6 +40,7 @@ model patients {
   global_plan_label global_plan_labels? @relation("patient_global_plan")
   insurance         insurance[]
   payments          payments[]
+  lateness_records  lateness_records[] @relation("PatientLateness")
 }
 
 model appointments {
@@ -43,6 +54,7 @@ model appointments {
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   patient    patients @relation(fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  lateness_records lateness_records[] @relation("AppointmentLateness")
 
   @@index([patient_id], map: "idx_appointments_patient_id")
 }
@@ -138,4 +150,30 @@ model global_plan_labels {
   patient    patients @relation("patient_global_plan", fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([patient_id], map: "idx_global_plan_patient_id")
+}
+
+model lateness_records {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id     String   @db.Uuid
+  appointment_id String?  @db.Uuid
+  minutes        Int
+  recorded_at    DateTime @default(now()) @db.Timestamptz(6)
+  notes          String?
+
+  patient     patients     @relation("PatientLateness", fields: [patient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  appointment appointments? @relation("AppointmentLateness", fields: [appointment_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([patient_id], map: "idx_lateness_patient_id")
+  @@index([appointment_id], map: "idx_lateness_appointment_id")
+}
+
+model treatment_payment_history {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  treatment_id String   @db.Uuid
+  patient_id   String   @db.Uuid
+  action       String   @db.VarChar(20)
+  changes      Json?
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([treatment_id], map: "idx_treatment_history_treatment_id")
 }

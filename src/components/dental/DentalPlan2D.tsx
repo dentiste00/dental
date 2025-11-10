@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 export type PlanType =
   | "Composite"
@@ -380,15 +380,7 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
 
     try {
       console.log('Tentative d\'insertion...');
-      const { error } = await supabase.from("dental_treatments").insert(dataToInsert);
-      if (error) {
-        console.error('❌ Erreur Supabase détaillée :', error);
-        console.error('Code erreur :', error.code);
-        console.error('Message erreur :', error.message);
-        console.error('Détails erreur :', error.details);
-        console.error('Hint erreur :', error.hint);
-        throw error;
-      }
+      await fetchJson('/api/treatments', { method: 'POST', body: JSON.stringify(dataToInsert) });
       console.log('✅ Insertion réussie !');
       toast({ title: "Plan ajouté", description: scope === 'global' ? "Plan global enregistré avec succès" : `Plan enregistré pour la dent ${selectedTooth}` });
       setOpen(false);
@@ -402,8 +394,7 @@ export function DentalPlan2D({ patientId, planned, onChanged, patientType = 'adu
 
   const handleDelete = async (id: string) => {
     try {
-      const { error } = await supabase.from("dental_treatments").delete().eq("id", id).eq("patient_id", patientId);
-      if (error) throw error;
+      await fetchJson(`/api/treatments/${id}`, { method: 'DELETE' });
       toast({ title: "Plan supprimé", description: "L'élément de plan a été retiré" });
       onChanged();
     } catch (err) {

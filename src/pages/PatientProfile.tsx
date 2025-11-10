@@ -43,7 +43,9 @@ import {
   Upload,
   User,
   X,
-  Save
+  Save,
+  History as HistoryIcon,
+  Loader2
 } from "lucide-react";
 import { fetchJson } from "@/lib/api";
 import { TREATMENT_OPTIONS } from "@/utils/dentalData";
@@ -78,6 +80,7 @@ interface PatientAppointment {
   type: string;
   status: string;
   notes: string | null;
+  lateness_records?: Array<{ minutes: number; recorded_at: string }>;
 }
 
 interface PatientPayment {
@@ -122,6 +125,7 @@ export function PatientProfile() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const deleteTreatment = useDeleteTreatment();
+  const [role, setRole] = useState<string | null>(null);
 
   // États principaux
   const [loading, setLoading] = useState(true);
@@ -191,6 +195,15 @@ export function PatientProfile() {
     }
   }, [showAddTreatment]);
 
+  // Charger le rôle de l'utilisateur connecté pour contrôler l'affichage selon assistant/docteur
+  useEffect(() => {
+    let mounted = true;
+    fetchJson<{ role?: string }>(`/api/auth/me`, { headers: { 'X-Skip-Auth-Redirect': '1' } })
+      .then((me) => { if (mounted) setRole(me?.role || null); })
+      .catch(() => { if (mounted) setRole(null); });
+    return () => { mounted = false; };
+  }, []);
+
   // Réinitialiser l'étiquette globale quand on ferme le formulaire
   useEffect(() => {
     if (!showAddTreatment) {
@@ -219,6 +232,41 @@ export function PatientProfile() {
       localStorage.setItem(key, JSON.stringify(merged));
     } catch (e) {
       console.warn('Impossible de stocker localement les traitements en attente:', e);
+    }
+  };
+
+  const latenessOptions = useMemo(() => Array.from({ length: 24 }, (_, i) => (i + 1) * 5), []);
+  const handleAddLatenessApt = async (appointmentId: string, minutesStr: string) => {
+    const minutes = Number(minutesStr);
+    if (!minutes || Number.isNaN(minutes)) return;
+    try {
+      await fetchJson(`/api/appointments/${appointmentId}/lateness`, { method: 'POST', body: JSON.stringify({ minutes }) });
+      toast({ title: 'Retard enregistré', description: `${minutes} minutes` });
+      await fetchPatientAppointments();
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (error) {
+      console.error(error);
+      toast({ variant: 'destructive', title: 'Erreur', description: "Impossible d'enregistrer le retard" });
+    }
+  };
+
+  const handleDeleteAppointmentApt = async () => {
+    if (!deleteTargetApt) return;
+    try {
+      setDeletingApt(true);
+      await fetchJson(`/api/appointments/${deleteTargetApt.id}`, { method: 'DELETE' });
+      toast({ title: 'Rendez-vous supprimé' });
+      await fetchPatientAppointments();
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (error) {
+      console.error('Erreur suppression RDV:', error);
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Suppression échouée' });
+    } finally {
+      setDeletingApt(false);
+      setOpenDeleteApt(false);
+      setDeleteTargetApt(null);
     }
   };
 
@@ -587,6 +635,13 @@ export function PatientProfile() {
         price: r.price != null ? Number(r.price) : undefined,
       }));
       setDentalTreatments(mapped);
+      // Précharger l'historique pour les éléments soldés/partiels qui afficheraient 0
+      const toPrefetch = mapped
+        .filter(r => ((Number(r.price) || 0) + (Number(r.amount_paid) || 0)) === 0)
+        .filter(r => ['paid', 'partially_paid', 'partial'].includes(String(r.status || '').toLowerCase()));
+      if (toPrefetch.length > 0) {
+        await Promise.all(toPrefetch.map(r => fetchTreatmentHistory(r.id)));
+      }
       const hasGlobalRow = mapped.some(r => r.tooth_number === 0);
       if (!hasGlobalRow && globalTreatmentLabel) {
         setGlobalTreatmentLabel(null);
@@ -619,8 +674,101 @@ export function PatientProfile() {
   const [openDeletePayment, setOpenDeletePayment] = useState(false);
   const [openEditTreatmentPayment, setOpenEditTreatmentPayment] = useState(false);
   const [deletingPaymentId, setDeletingPaymentId] = useState<string | null>(null);
+  const [openDeleteApt, setOpenDeleteApt] = useState(false);
+  const [deleteTargetApt, setDeleteTargetApt] = useState<PatientAppointment | null>(null);
+  const [deletingApt, setDeletingApt] = useState(false);
   const [openNewDoc, setOpenNewDoc] = useState(false);
   const [openUpload, setOpenUpload] = useState(false);
+
+  // Historique des paiements de traitements
+  type TreatmentHistoryEntry = {
+    id: string;
+    treatment_id: string;
+    patient_id: string;
+    action: 'created' | 'updated' | 'deleted' | string;
+    changes?: any;
+    created_at: string;
+  };
+  const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
+  const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
+  const [historyByTreatmentId, setHistoryByTreatmentId] = useState<Record<string, TreatmentHistoryEntry[]>>({});
+  const [fallbackTotals, setFallbackTotals] = useState<Record<string, number>>({});
+  const [historyActionFilter, setHistoryActionFilter] = useState<'all' | 'created' | 'updated' | 'deleted'>('all');
+  const [historyFocus, setHistoryFocus] = useState<'all' | 'amounts' | 'status' | 'dates' | 'notes'>('all');
+  const [historySearch, setHistorySearch] = useState('');
+
+  const fetchTreatmentHistory = async (treatmentId: string) => {
+    try {
+      setHistoryLoadingId(treatmentId);
+      const rows = await fetchJson<TreatmentHistoryEntry[]>(`/api/treatments/${treatmentId}/history`);
+      setHistoryByTreatmentId(prev => ({ ...prev, [treatmentId]: rows || [] }));
+      // Déterminer un total historique maximal (before.price+before.amount_paid, after.*)
+      let maxTotal = 0;
+      for (const r of rows || []) {
+        const ch: any = (r as any).changes || {};
+        const before: any = ch.before || {};
+        const after: any = ch.after || {};
+        const tb = (Number(before.price) || 0) + (Number(before.amount_paid) || 0);
+        const ta = (Number(after.price) || 0) + (Number(after.amount_paid) || 0);
+        if (tb > maxTotal) maxTotal = tb;
+        if (ta > maxTotal) maxTotal = ta;
+      }
+      if (maxTotal > 0) {
+        setFallbackTotals(prev => ({ ...prev, [treatmentId]: maxTotal }));
+      }
+    } catch (e) {
+      setHistoryByTreatmentId(prev => ({ ...prev, [treatmentId]: [] }));
+    } finally {
+      setHistoryLoadingId(null);
+    }
+  };
+
+  const openHistoryDialog = async (treatmentId: string) => {
+    setOpenHistoryId(treatmentId);
+    if (!historyByTreatmentId[treatmentId]) {
+      await fetchTreatmentHistory(treatmentId);
+    }
+  };
+
+  const exportHistoryCSV = (treatmentId: string | null) => {
+    if (!treatmentId) return;
+    const entries = (historyByTreatmentId[treatmentId] || []).slice().sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    const rows: string[][] = [[
+      'Date', 'Action', 'Champ', 'Avant', 'Après'
+    ]];
+    const fmt = (field: string, v: unknown) => String(formatDiffValue(field, v));
+    for (const e of entries) {
+      const diff = (e.changes?.diff || {}) as Record<string, { before: unknown; after: unknown }>;
+      const keys = Object.keys(diff);
+      const fieldsOrder = ['price','amount_paid','remaining_amount','status','treatment_date','notes'];
+      const ordered = fieldsOrder.filter(k => keys.includes(k)).concat(keys.filter(k => !fieldsOrder.includes(k)));
+      for (const field of ordered) {
+        const before = (diff[field] as any)?.before;
+        const after = (diff[field] as any)?.after;
+        rows.push([
+          formatHistoryTimestamp(e.created_at),
+          e.action,
+          fieldLabelFr(field),
+          fmt(field, before),
+          fmt(field, after),
+        ]);
+      }
+    }
+    const esc = (s: string) => '"' + s.replace(/"/g, '""') + '"';
+    const csv = rows.map(r => r.map(esc).join(';')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'historique_paiement.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Filtre des statuts pour l'historique des paiements
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | 'paid' | 'partial' | 'remaining'>('all');
 
   // États pour les éditions
   const [editingAppointment, setEditingAppointment] = useState<PatientAppointment | null>(null);
@@ -656,6 +804,65 @@ export function PatientProfile() {
   // Calcul du montant restant
   const calculateRemaining = (price: number, paid: number) => {
     return Math.max(0, price - paid);
+  };
+
+  const formatHistoryTimestamp = (val: string) => {
+    try { return new Date(val).toLocaleString('fr-FR'); } catch { return val; }
+  };
+
+  const fieldLabelFr = (field: string) => {
+    switch (field) {
+      case 'price': return 'Montant total';
+      case 'amount_paid': return 'Montant payé';
+      case 'remaining_amount': return 'Reste à payer';
+      case 'status': return 'Statut';
+      case 'notes': return 'Notes';
+      case 'treatment_date': return 'Date de traitement';
+      default: return field;
+    }
+  };
+
+  const statusFr = (value?: string | null) => {
+    const v = String(value || '').toLowerCase();
+    if (v === 'paid') return 'Payé';
+    if (v === 'partial' || v === 'partially_paid') return 'Partiel';
+    if (v === 'completed') return 'Terminé';
+    if (v === 'pending' || v === 'remaining') return 'Reste à payer';
+    return value ?? '';
+  };
+
+  const normalizePaymentStatus = (t: any): 'paid' | 'partial' | 'remaining' => {
+    const s = String(t?.status || '').toLowerCase();
+    if (s === 'paid') return 'paid';
+    if (s === 'partial' || s === 'partially_paid') return 'partial';
+    if (s === 'pending' || s === 'remaining') {
+      // Heuristique: si la ligne a été modifiée (updated_at > created_at),
+      // et qu'il reste un montant > 0, on l'affiche comme Partiel pour refléter un paiement partiel (mode "nouveau total").
+      try {
+        if (t?.updated_at && t?.created_at && new Date(t.updated_at) > new Date(t.created_at)) {
+          const totalH = Number(t?.price) || 0;
+          if (totalH > 0) return 'partial';
+        }
+      } catch {}
+      return 'remaining';
+    }
+    const total = Number(t?.price) || 0;
+    const paid = Number(t?.amount_paid) || 0;
+    const remaining = Math.max(0, total - paid);
+    return remaining <= 0 ? 'paid' : paid > 0 ? 'partial' : 'remaining';
+  };
+
+  const formatDiffValue = (field: string, value: unknown) => {
+    if (value == null) return '—';
+    if (field === 'treatment_date') {
+      try { return new Date(String(value)).toLocaleDateString('fr-FR'); } catch { return String(value); }
+    }
+    if (field === 'price' || field === 'amount_paid' || field === 'remaining_amount') {
+      const n = Number(value);
+      if (!Number.isNaN(n)) return `${n.toFixed(2)} DH`;
+    }
+    if (field === 'status') return statusFr(String(value));
+    return String(value);
   };
 
   // Helper API simple
@@ -1022,25 +1229,33 @@ export function PatientProfile() {
     if (!editingTreatment) return;
 
     const formData = new FormData(e.currentTarget);
-    const paidAmount = Number(formData.get('paid_amount')) || 0;
-    const totalAmount = Number(editingTreatment.price) || 0;
-    
-    // Calculer automatiquement le statut
-    const status = paidAmount >= totalAmount ? 'paid' : paidAmount > 0 ? 'partially_paid' : 'pending';
+    const newPayment = Number(formData.get('paid_amount')) || 0;
+    const prevPaid = Number(editingTreatment.amount_paid || 0);
+    const baseRemaining = (editingTreatment as any).remaining_amount != null
+      ? Math.max(0, Number((editingTreatment as any).remaining_amount))
+      : Math.max(0, (Number(editingTreatment.price) || 0) - prevPaid);
+    const newRemaining = Math.max(0, baseRemaining - newPayment);
+    const updatedPaid = prevPaid + newPayment;
+    const status = newRemaining === 0 ? 'paid' : updatedPaid > 0 ? 'partially_paid' : 'pending';
 
     try {
       await fetchJson(`/api/treatments/${editingTreatment.id}`, {
         method: 'PUT',
         body: JSON.stringify({
-          ...editingTreatment,
-          amount_paid: paidAmount,
-          status: status
+          tooth_number: editingTreatment.tooth_number,
+          treatment_type: editingTreatment.treatment_type,
+          treatment_date: editingTreatment.treatment_date,
+          notes: editingTreatment.notes,
+          price: newRemaining,
+          amount_paid: updatedPaid,
+          remaining_amount: null,
+          status: newRemaining === 0 ? 'paid' : 'partially_paid',
         })
       });
 
       toast({ 
         title: "Paiement mis à jour", 
-        description: `Le paiement pour le traitement dent ${editingTreatment.tooth_number} a été mis à jour.` 
+        description: `Le paiement pour le traitement dent ${editingTreatment.tooth_number} a été mis à jour. Nouveau montant total restant: ${newRemaining.toFixed(2)} DH.` 
       });
       
       // Invalider le cache pour synchroniser toutes les vues
@@ -1344,30 +1559,36 @@ export function PatientProfile() {
           >
             Dossier médical
           </TabsTrigger>
-          <TabsTrigger 
-            value="dental" 
-            className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
-          >
-            Traitements & Facturation
-          </TabsTrigger>
-          <TabsTrigger 
-            value="fdi" 
-            className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
-          >
-            Plan FDI
-          </TabsTrigger>
+          {role !== 'assistant' && (
+            <TabsTrigger 
+              value="dental" 
+              className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
+            >
+              Traitements & Facturation
+            </TabsTrigger>
+          )}
+          {role !== 'assistant' && (
+            <TabsTrigger 
+              value="fdi" 
+              className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
+            >
+              Plan FDI
+            </TabsTrigger>
+          )}
           <TabsTrigger 
             value="appointments" 
             className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
           >
             Rendez-vous
           </TabsTrigger>
-          <TabsTrigger 
-            value="payments" 
-            className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
-          >
-            Paiements
-          </TabsTrigger>
+          {role !== 'assistant' && (
+            <TabsTrigger 
+              value="payments" 
+              className="whitespace-nowrap px-3 py-2 text-sm data-[state=active]:bg-blue-500 data-[state=active]:text-white"
+            >
+              Paiements
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Onglet Médical */}
@@ -1474,14 +1695,47 @@ export function PatientProfile() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
+                <div className="flex flex-col md:flex-row gap-3 md:items-end">
+                  <div className="w-full md:w-56">
+                    <Label className="text-xs text-muted-foreground">Statut</Label>
+                    <Select value={paymentStatusFilter} onValueChange={(v) => setPaymentStatusFilter(v as any)}>
+                      <SelectTrigger className="h-9">
+                        <SelectValue placeholder="Tous" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Tous</SelectItem>
+                        <SelectItem value="paid">Payé</SelectItem>
+                        <SelectItem value="partial">Partiel</SelectItem>
+                        <SelectItem value="remaining">Reste à payer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
                 {dentalTreatments.length > 0 ? dentalTreatments
-                  .filter(treatment => treatment.price && treatment.price > 0)
+                  .filter(treatment => {
+                    const status = normalizePaymentStatus(treatment);
+                    const total = Number(treatment.price) || 0;
+                    const paid = Number(treatment.amount_paid) || 0;
+                    const histTotal = fallbackTotals[treatment.id] || 0;
+                    // Inclure les lignes si elles ont un montant saisi, un statut significatif, ou un total historique connu
+                    const include = total > 0 || paid > 0 || histTotal > 0 || status === 'paid' || status === 'partial';
+                    if (!include) return false;
+                    if (paymentStatusFilter === 'all') return status !== 'paid';
+                    return status === paymentStatusFilter;
+                  })
                   .map((treatment) => {
-                    const totalAmount = Number(treatment.price) || 0;
-                    const paidAmount = Number(treatment.amount_paid) || 0;
-                    const remainingAmount = totalAmount - paidAmount;
-                    const status = treatment.status || (remainingAmount <= 0 ? 'paid' : 'pending');
-                    
+                    const rawRemaining = Math.max(0, Number(treatment.price) || 0); // price stocke le reste
+                    const paidAmount = Math.max(0, Number(treatment.amount_paid) || 0);
+                    const histTotal = fallbackTotals[treatment.id] || 0;
+                    const computedTotal = paidAmount + rawRemaining; // total initial = payé + reste
+                    const totalAmount = computedTotal > 0 ? computedTotal : histTotal;
+                    const status = normalizePaymentStatus(treatment);
+                    const paidDisplay = (status === 'paid' && totalAmount > 0)
+                      ? totalAmount
+                      : (paidAmount > 0 ? paidAmount : Math.max(0, totalAmount - rawRemaining));
+                    const remainingAmount = status === 'paid' ? 0 : Math.max(0, totalAmount - paidAmount);
+
                     return (
                       <div key={treatment.id} className="group">
                         <div 
@@ -1495,11 +1749,11 @@ export function PatientProfile() {
                             <div className="flex items-center gap-2">
                               <CreditCard className="h-4 w-4 text-muted-foreground" />
                               <span className="font-medium">
-                                {totalAmount.toFixed(2)} DH ({paidAmount.toFixed(2)} DH payé)
+                                {totalAmount.toFixed(2)} DH ({paidDisplay.toFixed(2)} DH payé)
                               </span>
-                              {status === "paid" || remainingAmount <= 0 ? (
+                              {status === "paid" ? (
                                 <Badge className="bg-green-500">Payé</Badge>
-                              ) : paidAmount > 0 ? (
+                              ) : status === 'partial' ? (
                                 <Badge className="bg-blue-500">Partiel</Badge>
                               ) : (
                                 <Badge className="bg-orange-500">Reste à payer</Badge>
@@ -1507,10 +1761,10 @@ export function PatientProfile() {
                             </div>
                             <div className="text-sm text-muted-foreground flex items-center gap-2">
                               <span>Dent {treatment.tooth_number} • {treatment.treatment_type}</span>
-                              {treatment.treatment_date && (
+                              {(treatment.treatment_date || treatment.created_at) && (
                                 <>
                                   <span>•</span>
-                                  <span>{new Date(treatment.treatment_date).toLocaleDateString('fr-FR')}</span>
+                                  <span>{new Date(treatment.treatment_date || treatment.created_at).toLocaleDateString('fr-FR')}</span>
                                 </>
                               )}
                               <span>•</span>
@@ -1520,6 +1774,17 @@ export function PatientProfile() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="opacity-0 group-hover:opacity-100 transition-opacity"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openHistoryDialog(treatment.id);
+                              }}
+                            >
+                              <HistoryIcon className="h-4 w-4 mr-1" /> Historique
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
@@ -1562,9 +1827,16 @@ export function PatientProfile() {
                 {editingTreatment && (
                   <>
                     <div className="space-y-2">
-                      <Label>Montant total</Label>
+                      <Label>Reste à payer</Label>
                       <div className="p-3 bg-gray-50 rounded border">
-                        {Number(editingTreatment.price).toFixed(2)} DH
+                        {(() => {
+                          const prevPaid = Number(editingTreatment.amount_paid || 0);
+                          const total = Number(editingTreatment.price || 0);
+                          const remaining = (editingTreatment as any).remaining_amount != null
+                            ? Math.max(0, Number((editingTreatment as any).remaining_amount))
+                            : Math.max(0, total - prevPaid);
+                          return `${remaining.toFixed(2)} DH`;
+                        })()}
                       </div>
                     </div>
                     <div className="space-y-2">
@@ -1576,12 +1848,19 @@ export function PatientProfile() {
                           type="number" 
                           step="0.01" 
                           min="0" 
-                          defaultValue={editingTreatment.amount_paid || 0}
+                          defaultValue={0}
+                          max={(editingTreatment as any).remaining_amount != null
+                            ? Math.max(0, Number((editingTreatment as any).remaining_amount))
+                            : Math.max(0, Number(editingTreatment.price || 0) - Number(editingTreatment.amount_paid || 0))}
                           placeholder="0.00"
                           required 
                           onChange={(e) => {
                             const value = Number(e.target.value);
-                            const maxAmount = Number(editingTreatment.price);
+                            const prevPaid = Number(editingTreatment.amount_paid || 0);
+                            const total = Number(editingTreatment.price || 0);
+                            const maxAmount = (editingTreatment as any).remaining_amount != null
+                              ? Math.max(0, Number((editingTreatment as any).remaining_amount))
+                              : Math.max(0, total - prevPaid);
                             if (value > maxAmount) {
                               e.target.value = maxAmount.toString();
                             }
@@ -1595,7 +1874,12 @@ export function PatientProfile() {
                           onClick={() => {
                             const input = document.getElementById('paid_amount') as HTMLInputElement;
                             if (input) {
-                              input.value = editingTreatment.price.toString();
+                              const prevPaid = Number(editingTreatment.amount_paid || 0);
+                              const total = Number(editingTreatment.price || 0);
+                              const remaining = (editingTreatment as any).remaining_amount != null
+                                ? Math.max(0, Number((editingTreatment as any).remaining_amount))
+                                : Math.max(0, total - prevPaid);
+                              input.value = remaining.toString();
                             }
                           }}
                         >
@@ -1732,6 +2016,7 @@ export function PatientProfile() {
         </TabsContent>
 
         {/* Onglet Traitements & Facturation */}
+        {role !== 'assistant' && (
         <TabsContent value="dental" className="space-y-4">
           <div className="space-y-4">
             <div className="flex justify-between items-center">
@@ -1794,8 +2079,9 @@ export function PatientProfile() {
             <DentalChartWithTable 
               treatments={dentalTreatments.map(t => ({
                 ...t,
-                amount_paid: t.status === 'paid' ? (t.price || 0) : 0,
-                status: t.status || 'pending',
+                price: t.price != null ? Number(t.price) : 0,
+                amount_paid: t.amount_paid != null ? Number(t.amount_paid) : 0,
+                status: (t.status as any) || 'pending',
                 treatment_date: t.treatment_date || new Date().toISOString()
               }))} 
               globalLabel={globalTreatmentLabel || undefined}
@@ -1821,16 +2107,23 @@ export function PatientProfile() {
                   <div className="text-right">
                     <p className="text-sm text-muted-foreground">Montant total</p>
                     <p className="text-xl font-semibold">
-                      {aggregatedTreatments.reduce((sum, t) => sum + (t.price || 0), 0).toFixed(2)} DH
+                      {aggregatedTreatments.reduce((sum, t) => {
+                        const remaining = Math.max(0, Number(t.price || 0));
+                        const paid = Math.max(0, Number(t.amount_paid || 0));
+                        return sum + remaining + paid;
+                      }, 0).toFixed(2)} DH
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm text-muted-foreground">Reste à payer</p>
                     <p className="text-xl font-semibold">
-                      {aggregatedTreatments
-                        .filter(t => t.status !== 'paid')
-                        .reduce((sum, t) => sum + (t.price || 0), 0)
-                        .toFixed(2)} DH
+                      {aggregatedTreatments.reduce((sum, t) => {
+                        const remaining = Math.max(0, Number(t.price || 0));
+                        const paid = Math.max(0, Number(t.amount_paid || 0));
+                        const total = remaining + paid;
+                        const paidDisplay = (t.status === 'paid' && total > 0) ? total : paid;
+                        return sum + Math.max(0, total - paidDisplay);
+                      }, 0).toFixed(2)} DH
                     </p>
                   </div>
                 </div>
@@ -1868,7 +2161,12 @@ export function PatientProfile() {
                           </TableCell>
                           <TableCell>{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
                           <TableCell>{treatment.treatment_type}</TableCell>
-                          <TableCell>{treatment.price ? `${treatment.price.toFixed(2)} DH` : '-'}</TableCell>
+                          <TableCell>{(() => {
+                            const remaining = Math.max(0, Number(treatment.price || 0));
+                            const paid = Math.max(0, Number(treatment.amount_paid || 0));
+                            const total = remaining + paid;
+                            return total > 0 ? `${total.toFixed(2)} DH` : '-';
+                          })()}</TableCell>
                           <TableCell>
                             <Badge 
                               variant={
@@ -1921,6 +2219,7 @@ export function PatientProfile() {
             </CardContent>
           </Card>
         </TabsContent>
+        )}
 
         {/* Formulaire d'ajout/édition de traitement */}
         <Dialog open={showAddTreatment} onOpenChange={setShowAddTreatment}>
@@ -2126,12 +2425,14 @@ export function PatientProfile() {
         </Dialog>
 
         {/* Onglet Plan FDI */}
+        {role !== 'assistant' && (
         <TabsContent value="fdi" className="space-y-6">
           <FdiTreatment 
             patientId={id!}
             onDiagnosisUpdate={refreshTreatmentsAndMetrics}
           />
         </TabsContent>
+        )}
 
             {/* Onglet Rendez-vous */}
             <TabsContent value="appointments" className="space-y-4">
@@ -2154,10 +2455,25 @@ export function PatientProfile() {
                               {new Date(appointment.date).toLocaleDateString('fr-FR')} à {appointment.time?.slice(0,5)}
                             </span>
                             <Badge variant="outline">{appointment.type}</Badge>
+                            {Array.isArray(appointment.lateness_records) && appointment.lateness_records.length > 0 && (
+                              <Badge className="bg-amber-100 text-amber-800">Retard: {appointment.lateness_records[0].minutes} min</Badge>
+                            )}
                           </div>
                           {appointment.notes && (
                             <p className="text-sm text-muted-foreground">{appointment.notes}</p>
                           )}
+                          <div className="mt-1">
+                            <Select onValueChange={(v) => handleAddLatenessApt(appointment.id, v)}>
+                              <SelectTrigger className="h-8 w-[220px] text-xs">
+                                <SelectValue placeholder="Enregistrer un retard (min)" />
+                              </SelectTrigger>
+                              <SelectContent className="max-h-64">
+                                {latenessOptions.map((m) => (
+                                  <SelectItem key={m} value={String(m)}>{m} minutes</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
                         </div>
                         <div className="flex items-center gap-2">
                           <Badge
@@ -2217,6 +2533,7 @@ export function PatientProfile() {
                               </form>
                             </DialogContent>
                           </Dialog>
+                          <Button variant="destructive" size="sm" onClick={() => { setDeleteTargetApt(appointment); setOpenDeleteApt(true); }}>Supprimer</Button>
                         </div>
                       </div>
                     )) : (
@@ -2228,12 +2545,229 @@ export function PatientProfile() {
             </TabsContent>
 
             {/* Onglet Paiements */}
+            {role !== 'assistant' && (
             <TabsContent value="payments" className="space-y-4">
-              <PatientPayments patientId={id!} />
+              <PatientPayments
+                patientId={id!}
+                onShowTreatmentHistory={(tid) => void openHistoryDialog(tid)}
+              />
             </TabsContent>
+            )}
 
           </Tabs>
-            
+
+          <Dialog open={!!openHistoryId} onOpenChange={(open) => { if (!open) setOpenHistoryId(null); }}>
+            <DialogContent className="max-w-3xl">
+              <DialogHeader>
+                <DialogTitle>Historique des modifications</DialogTitle>
+                <DialogDescription>
+                  Détail de chaque changement appliqué à ce paiement (valeur avant → valeur après).
+                </DialogDescription>
+              </DialogHeader>
+              {openHistoryId && (
+                (() => {
+                  const t = dentalTreatments.find(dt => dt.id === openHistoryId);
+                  if (!t) return null;
+                  const rawRemaining = Math.max(0, Number(t.price) || 0);
+                  const paidAmount = Math.max(0, Number(t.amount_paid) || 0);
+                  const histTotal = fallbackTotals[t.id] || 0;
+                  const computedTotal = paidAmount + rawRemaining;
+                  const totalAmount = computedTotal > 0 ? computedTotal : histTotal;
+                  const status = normalizePaymentStatus(t);
+                  const dateStr = (t.treatment_date || (t as any).created_at) ? new Date(t.treatment_date || (t as any).created_at).toLocaleDateString('fr-FR') : '—';
+                  return (
+                    <div className="mb-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
+                      <div className="p-2 rounded-md border bg-white">
+                        <div className="text-xs text-muted-foreground">Montant initial</div>
+                        <div className="font-medium">{totalAmount.toFixed(2)} DH</div>
+                      </div>
+                      <div className="p-2 rounded-md border bg-white">
+                        <div className="text-xs text-muted-foreground">Payé cumulé</div>
+                        <div className="font-medium">{(status === 'paid' ? totalAmount : paidAmount).toFixed(2)} DH</div>
+                      </div>
+                      <div className="p-2 rounded-md border bg-white">
+                        <div className="text-xs text-muted-foreground">Reste</div>
+                        <div className="font-medium">{(status === 'paid' ? 0 : Math.max(0, totalAmount - paidAmount)).toFixed(2)} DH</div>
+                      </div>
+                      <div className="p-2 rounded-md border bg-white flex items-center justify-between">
+                        <div>
+                          <div className="text-xs text-muted-foreground">Statut</div>
+                          <div className="font-medium">{statusFr(status)}</div>
+                        </div>
+                        <div>
+                          {status === 'paid' ? <Badge className="bg-green-500">Payé</Badge> : status === 'partial' ? <Badge className="bg-blue-500">Partiel</Badge> : <Badge className="bg-orange-500">Reste à payer</Badge>}
+                        </div>
+                      </div>
+                      <div className="p-2 rounded-md border bg-white col-span-2 md:col-span-4">
+                        <div className="text-xs text-muted-foreground">Traitement</div>
+                        <div className="font-medium">Dent {t.tooth_number} • {t.treatment_type} • {dateStr}</div>
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+              {openHistoryId && historyLoadingId === openHistoryId ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Chargement...
+                </div>
+              ) : (
+                <div className="border rounded-md">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Action</TableHead>
+                        <TableHead>Champs modifiés</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(() => {
+                        const treatment = dentalTreatments.find(t => t.id === openHistoryId);
+                        const raw = historyByTreatmentId[openHistoryId || ''] || [];
+                        const hasCreated = raw.some(e => e.action === 'created');
+                        const sorted = [...raw].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+                        const rows = hasCreated ? sorted : ([
+                          {
+                            id: `${openHistoryId}-created-synth`,
+                            treatment_id: openHistoryId || '',
+                            patient_id: treatment?.patient_id || '',
+                            action: 'created',
+                            changes: {
+                              diff: {
+                                price: { before: null, after: treatment?.price ?? null },
+                                amount_paid: { before: null, after: treatment?.amount_paid ?? null },
+                                status: { before: null, after: treatment?.status ?? null },
+                                notes: { before: null, after: treatment?.notes ?? null },
+                                treatment_date: { before: null, after: treatment?.treatment_date ?? treatment?.created_at ?? null },
+                              }
+                            },
+                            created_at: treatment?.created_at || new Date().toISOString(),
+                          } as TreatmentHistoryEntry,
+                          ...sorted,
+                        ] as TreatmentHistoryEntry[]);
+                        const query = historySearch.trim().toLowerCase();
+                        const fieldInFocus = (k: string) => {
+                          if (historyFocus === 'all') return true;
+                          if (historyFocus === 'amounts') return ['price','amount_paid','remaining_amount'].includes(k);
+                          if (historyFocus === 'status') return k === 'status';
+                          if (historyFocus === 'dates') return k === 'treatment_date';
+                          if (historyFocus === 'notes') return k === 'notes';
+                          return true;
+                        };
+                        const filteredRows = rows.filter((entry) => {
+                          if (historyActionFilter !== 'all' && entry.action !== historyActionFilter) return false;
+                          const diff = (entry.changes?.diff || {}) as Record<string, { before: unknown; after: unknown }>;
+                          const allKeys = Object.keys(diff);
+                          const keys = allKeys.filter(fieldInFocus);
+                          if (keys.length === 0) return false;
+                          if (!query) return true;
+                          const hay = [formatHistoryTimestamp(entry.created_at), entry.action];
+                          for (const k of keys) {
+                            const before = (diff[k] as any)?.before;
+                            const after = (diff[k] as any)?.after;
+                            hay.push(fieldLabelFr(k));
+                            hay.push(String(formatDiffValue(k, before)));
+                            hay.push(String(formatDiffValue(k, after)));
+                          }
+                          return hay.join(' ').toLowerCase().includes(query);
+                        });
+
+                        return filteredRows.map((entry) => {
+                          const diff = (entry.changes?.diff || {}) as Record<string, { before: unknown; after: unknown }>;
+                          const keys = Object.keys(diff).filter((k) => fieldInFocus(k));
+                          const ch: any = entry.changes || {};
+                          const getNum = (v: any) => {
+                            const n = Number(v ?? 0);
+                            return Number.isFinite(n) ? n : 0;
+                          };
+                          const bPrice = ch.before?.price ?? diff?.price?.before;
+                          const aPrice = ch.after?.price ?? diff?.price?.after;
+                          const bPaid = ch.before?.amount_paid ?? diff?.amount_paid?.before;
+                          const aPaid = ch.after?.amount_paid ?? diff?.amount_paid?.after;
+                          const bStatus = ch.before?.status ?? diff?.status?.before ?? null;
+                          const aStatus = ch.after?.status ?? diff?.status?.after ?? null;
+                          const beforePrice = getNum(bPrice);
+                          const afterPrice = getNum(aPrice);
+                          const beforePaid = getNum(bPaid);
+                          const afterPaid = getNum(aPaid);
+                          const beforeTotal = beforePrice + beforePaid;
+                          const afterTotal = afterPrice + afterPaid;
+                          const paidDelta = afterPaid - beforePaid;
+                          const statusChanged = String(bStatus || '').toLowerCase() !== String(aStatus || '').toLowerCase();
+                          const orderedKeys = ['price','amount_paid','remaining_amount','status','treatment_date','notes'].filter(k => keys.includes(k)).concat(keys.filter(k => !['price','amount_paid','remaining_amount','status','treatment_date','notes'].includes(k)));
+                          return (
+                            <TableRow key={entry.id} className="align-top">
+                              <TableCell className="whitespace-nowrap">{formatHistoryTimestamp(entry.created_at)}</TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                <Badge className={entry.action === 'created' ? 'bg-emerald-500' : entry.action === 'updated' ? 'bg-blue-500' : 'bg-rose-500'}>
+                                  {entry.action === 'created' ? 'Création' : entry.action === 'updated' ? 'Modification' : 'Suppression'}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                {keys.length === 0 ? (
+                                  <span className="text-xs text-muted-foreground">Aucun détail de modification disponible</span>
+                                ) : (
+                                  <div className="space-y-3">
+                                    <div className="flex flex-wrap gap-2 text-xs">
+                                      {paidDelta !== 0 && (
+                                        <Badge className={paidDelta > 0 ? 'bg-blue-500' : 'bg-amber-500'}>
+                                          {paidDelta > 0 ? `+${paidDelta.toFixed(2)} DH payé` : `${paidDelta.toFixed(2)} DH payé`}
+                                        </Badge>
+                                      )}
+                                      <Badge className={afterPrice > 0 ? 'bg-orange-500' : 'bg-emerald-500'}>
+                                        {afterPrice > 0 ? `Reste: ${afterPrice.toFixed(2)} DH` : 'Soldé'}
+                                      </Badge>
+                                      <Badge className="bg-slate-600">
+                                        {beforeTotal.toFixed(2)} → {afterTotal.toFixed(2)} DH
+                                      </Badge>
+                                      {statusChanged && (
+                                        <Badge className="bg-violet-600">
+                                          Statut: {statusFr(bStatus)} → {statusFr(aStatus)}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="space-y-2">
+                                      {orderedKeys.filter(fieldInFocus).map((field) => {
+                                        const before = (diff[field] as any)?.before;
+                                        const after = (diff[field] as any)?.after;
+                                        return (
+                                          <div key={field} className="text-sm">
+                                            <span className="font-medium">{fieldLabelFr(field)}</span>: {formatDiffValue(field, before)} → {formatDiffValue(field, after)}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        });
+                      })()}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+
+          <AlertDialog open={openDeleteApt} onOpenChange={setOpenDeleteApt}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Supprimer le rendez-vous</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Êtes-vous sûr de vouloir supprimer ce rendez-vous ? Cette action est irréversible.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Annuler</AlertDialogCancel>
+                <AlertDialogAction onClick={handleDeleteAppointmentApt} disabled={deletingApt}>
+                  {deletingApt ? 'Suppression...' : 'Supprimer'}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
           {/* Boîte de dialogue de confirmation de suppression */}
           <Dialog open={openDeletePayment} onOpenChange={setOpenDeletePayment}>
             <DialogContent>

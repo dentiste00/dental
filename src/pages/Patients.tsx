@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { usePatients, useAddPatient, useDeletePatient } from "@/hooks/usePatients";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Patient {
   id: string;
@@ -186,6 +187,20 @@ export function Patients() {
                       <SelectItem value="none">Aucune</SelectItem>
                       <SelectItem value="CNSS">CNSS</SelectItem>
                       <SelectItem value="CNOPS">CNOPS</SelectItem>
+                      <SelectItem value="AMO">AMO</SelectItem>
+                      <SelectItem value="Allianz Maroc">Allianz Maroc</SelectItem>
+                      <SelectItem value="AXA Assurance Maroc">AXA Assurance Maroc</SelectItem>
+                      <SelectItem value="Sanlam Maroc">Sanlam Maroc</SelectItem>
+                      <SelectItem value="Atlanta Sanad">Atlanta Sanad</SelectItem>
+                      <SelectItem value="Wafa Assurance">Wafa Assurance</SelectItem>
+                      <SelectItem value="RMA (Royale Marocaine d'Assurance)">RMA (Royale Marocaine d'Assurance)</SelectItem>
+                      <SelectItem value="MAMDA">MAMDA</SelectItem>
+                      <SelectItem value="MCMA (Mutuelle Centrale Marocaine d'Assurances)">MCMA (Mutuelle Centrale Marocaine d'Assurances)</SelectItem>
+                      <SelectItem value="Saham Assurance">Saham Assurance (intégrée à Sanlam)</SelectItem>
+                      <SelectItem value="Axiome Assurance">Axiome Assurance</SelectItem>
+                      <SelectItem value="Mutuelle de Prévoyance Sociale (MPS)">Mutuelle de Prévoyance Sociale (MPS)</SelectItem>
+                      <SelectItem value="MGPAP">Mutuelle Générale du Personnel des Administrations Publiques (MGPAP)</SelectItem>
+                      <SelectItem value="FOS (Fonds d'Œuvres Sociales – secteur public)">FOS (Fonds d'Œuvres Sociales – secteur public)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -234,11 +249,25 @@ export function Patients() {
       {/* Patients List */}
       <div className="grid gap-4">
         {loading ? (
-          <Card>
-            <CardContent className="p-12 text-center">
-              <p className="text-muted-foreground">Chargement...</p>
-            </CardContent>
-          </Card>
+          Array.from({ length: 4 }).map((_, i) => (
+            <Card key={i}>
+              <CardContent className="p-6">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-4">
+                    <Skeleton className="h-12 w-12 rounded-full" />
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-40" />
+                      <div className="flex items-center space-x-4">
+                        <Skeleton className="h-3 w-24" />
+                        <Skeleton className="h-3 w-28" />
+                      </div>
+                    </div>
+                  </div>
+                  <Skeleton className="h-8 w-24" />
+                </div>
+              </CardContent>
+            </Card>
+          ))
         ) : filteredPatients.map((patient) => {
           // Temporairement désactivé jusqu'à ce que la propriété insurance soit ajoutée au hook
           const insuranceProvider = null;

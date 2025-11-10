@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/integrations/supabase/client';
 import { Loader2 } from 'lucide-react';
+import { fetchJson } from '@/lib/api';
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
@@ -9,21 +9,11 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   useEffect(() => {
-    // Vérifier la session utilisateur
     const checkAuth = async () => {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        console.log('Session utilisateur:', session);
-        
-        if (!session) {
-          console.log('Aucune session trouvée, redirection vers /login');
-          navigate('/login');
-          return;
-        }
-        
+        await fetchJson('/api/auth/me', { headers: { 'X-Skip-Auth-Redirect': '1' } });
         setIsAuthenticated(true);
       } catch (error) {
-        console.error('Erreur lors de la vérification de l\'authentification:', error);
         navigate('/login');
       } finally {
         setIsLoading(false);
@@ -31,24 +21,6 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     };
 
     checkAuth();
-
-    // Écouter les changements d'authentification
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      console.log('Changement d\'état d\'authentification:', { event, session });
-      
-      if (event === 'SIGNED_OUT') {
-        console.log('Utilisateur déconnecté, redirection vers /login');
-        navigate('/login');
-      } else if (event === 'SIGNED_IN' && session) {
-        console.log('Utilisateur connecté avec succès');
-        setIsAuthenticated(true);
-      }
-    });
-
-    return () => {
-      // Nettoyer l'écouteur d'événements
-      authListener?.subscription?.unsubscribe();
-    };
   }, [navigate]);
 
   if (isLoading) {

@@ -1,12 +1,12 @@
 import { Search, LogOut, Keyboard, Command } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { GlobalSearch } from "@/components/ui/global-search";
 import { KeyboardShortcutsModal } from "@/components/ui/keyboard-shortcuts-modal";
 import { useKeyboardShortcut } from "@/hooks/useKeyboardShortcut";
+import { fetchJson } from "@/lib/api";
 
 export function Header() {
   const navigate = useNavigate();
@@ -45,18 +45,13 @@ export function Header() {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
-      toast({
-        title: "Déconnexion réussie",
-        description: "À bientôt!",
-      });
-      navigate("/auth");
+      await fetchJson('/api/auth/logout', { method: 'POST' });
+      toast({ title: 'Déconnexion réussie', description: 'À bientôt!' });
     } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Erreur",
-        description: "Impossible de se déconnecter",
-      });
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de se déconnecter' });
+    } finally {
+      // Hard redirect pour réinitialiser tout état
+      window.location.assign('/auth');
     }
   };
 
@@ -64,7 +59,7 @@ export function Header() {
     <header className="bg-card border-b px-6 py-4 flex items-center justify-between">
       <div className="flex items-center gap-3">
         <span className="text-base font-semibold text-primary">
-          🩺 Bienvenue Dr Ikram — Prenez soin de vos patients aujourd'hui !
+          🩺 Bienvenue — Docteur Ikram Prenez soin de vos patients aujourd'hui !
         </span>
       </div>
 

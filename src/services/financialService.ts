@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 
 export interface FinancialStats {
   totalRevenue: number;
@@ -14,18 +14,9 @@ export const fetchFinancialStats = async (): Promise<FinancialStats> => {
     const today = new Date();
     const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
     const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().split('T')[0];
-
-    // Récupérer les paiements du mois en cours
-    const { data: monthlyPayments, error: monthlyError } = await supabase
-      .from('payments')
-      .select('total_amount, paid_amount, date, status')
-      .gte('date', firstDayOfMonth)
-      .lte('date', lastDayOfMonth);
-
-    if (monthlyError) {
-      console.error('Erreur lors de la récupération des paiements mensuels:', monthlyError);
-      throw monthlyError;
-    }
+    // Récupérer les paiements et filtrer côté client
+    const allPayments = await fetchJson<Array<{ total_amount: number; paid_amount: number; date: string; status: string }>>('/api/payments');
+    const monthlyPayments = (allPayments || []).filter(p => p.date >= firstDayOfMonth && p.date <= lastDayOfMonth);
 
     // Initialiser les statistiques
     const stats = {
@@ -55,27 +46,17 @@ export const fetchFinancialStats = async (): Promise<FinancialStats> => {
       }
     });
 
-    // Récupérer le total des paiements (toutes périodes confondues)
-    const { data: allPayments, error: allPaymentsError } = await supabase
-      .from('payments')
-      .select('total_amount, paid_amount, status');
-
-    if (allPaymentsError) {
-      console.error('Erreur lors de la récupération de tous les paiements:', allPaymentsError);
-    } else if (allPayments) {
-      allPayments.forEach(payment => {
-        const total = typeof payment.total_amount === 'number' ? payment.total_amount : parseFloat(payment.total_amount) || 0;
-        const paid = typeof payment.paid_amount === 'number' ? payment.paid_amount : parseFloat(payment.paid_amount) || 0;
-        const pending = Math.max(0, total - paid);
-        
-        stats.totalRevenue += total;
-        stats.paidAmount += paid;
-        
-        if (payment.status === 'pending' || payment.status === 'partially_paid') {
-          stats.pendingPayments += pending;
-        }
-      });
-    }
+    // Accumuler toutes périodes
+    (allPayments || []).forEach(payment => {
+      const total = typeof payment.total_amount === 'number' ? payment.total_amount : parseFloat((payment as any).total_amount) || 0;
+      const paid = typeof payment.paid_amount === 'number' ? payment.paid_amount : parseFloat((payment as any).paid_amount) || 0;
+      const pending = Math.max(0, total - paid);
+      stats.totalRevenue += total;
+      stats.paidAmount += paid;
+      if (payment.status === 'pending' || payment.status === 'partially_paid') {
+        stats.pendingPayments += pending;
+      }
+    });
 
     return stats;
   } catch (error) {

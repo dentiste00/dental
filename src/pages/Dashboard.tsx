@@ -50,6 +50,17 @@ interface RecentActivity {
 export default function Dashboard() {
   // Tous les hooks doivent être appelés au début du composant
   const navigate = useNavigate();
+  const [role, setRole] = React.useState<string | null>(null);
+  const [loadingRole, setLoadingRole] = React.useState(true);
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const me = await fetchJson<{ role?: string }>(`/api/auth/me`);
+        setRole(me?.role || null);
+      } catch {}
+      setLoadingRole(false);
+    })();
+  }, []);
   
   // Récupérer les statistiques du tableau de bord
   const { 
@@ -355,8 +366,8 @@ export default function Dashboard() {
               </div>
 
               {/* Conteneurs: Ordonnance & Certificat médical */}
+              {!loadingRole && role !== 'assistant' && (
               <div className="grid gap-4 md:grid-cols-2">
-                {/* Ordonnance */}
                 <Card>
                   <CardHeader>
                     <CardTitle>Ordonnance</CardTitle>
@@ -376,8 +387,6 @@ export default function Dashboard() {
                     </div>
                   </CardContent>
                 </Card>
-
-                {/* Certificat médical */}
                 <Card>
                   <CardHeader>
                     <CardTitle>Certificat médical</CardTitle>
@@ -398,9 +407,11 @@ export default function Dashboard() {
                   </CardContent>
                 </Card>
               </div>
+              )}
             </>
           )}
           
+          {!loadingRole && role !== 'assistant' && (
           <div className="grid gap-4 md:grid-cols-1">
             <Card>
               <CardHeader>
@@ -444,6 +455,7 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           </div>
+          )}
         </div>
       </div>
     </div>

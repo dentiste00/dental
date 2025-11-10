@@ -1,4 +1,4 @@
-import { supabase } from '@/integrations/supabase/client';
+import { fetchJson } from '@/lib/api';
 import type { Patient } from './patientService';
 
 export type PaymentStatus = 'paid' | 'pending' | 'cancelled' | 'partially_paid';
@@ -106,44 +106,29 @@ export const paymentService = {
   ): Promise<PaginatedResponse<Payment>> {
     try {
       const { start, end } = getDateRange(range);
-      
-      // Récupérer les paiements depuis Supabase
-      let query = supabase
-        .from('payments')
-        .select('*', { count: 'exact' })
-        .gte('date', start.toISOString())
-        .lte('date', end.toISOString());
-      
-      // Filtrer par patient si spécifié
-      if (patientId) {
-        query = query.eq('patient_id', patientId);
-      }
-      
-      // Appliquer la pagination
+      const raw = await fetchJson<any[]>(`/api/payments${patientId ? `?patientId=${encodeURIComponent(patientId)}` : ''}`);
+      const filtered = (raw || [])
+        .filter((p) => {
+          const d = new Date(p.date).getTime();
+          return d >= start.getTime() && d <= end.getTime();
+        })
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      // Pagination côté client
       const startIndex = (page - 1) * limit;
-      const { data, error, count } = await query
-        .range(startIndex, startIndex + limit - 1)
-        .order('date', { ascending: false });
-      
-      if (error) throw error;
-      
-      // Récupérer les IDs des patients
-      const patientIds = [...new Set((data || []).map((p: any) => p.patient_id))];
-      
-      // Récupérer les données des patients
-      const { data: patientsData, error: patientsError } = patientIds.length > 0
-        ? await supabase
-            .from('patients')
-            .select('*')
-            .in('id', patientIds)
-        : { data: [], error: null };
-      
-      if (patientsError) throw patientsError;
-      
-      // Convertir les données au format attendu
-      const formattedPayments: Payment[] = (data || []).map((payment: any) => {
-        const patient = patientsData?.find((p: any) => p.id === payment.patient_id);
-        
+      const paged = filtered.slice(startIndex, startIndex + limit);
+
+      // Optionnel: hydrater les patients pour les lignes visibles
+      let patientsMap: Record<string, any> = {};
+      const ids = [...new Set(paged.map((p) => p.patient_id))];
+      if (ids.length) {
+        // Pas d'endpoint batch pour plusieurs IDs: récupérer et construire la map depuis /api/patients
+        const allPatients = await fetchJson<any[]>(`/api/patients`);
+        for (const p of allPatients) patientsMap[p.id] = p;
+      }
+
+      const data: Payment[] = paged.map((payment: any) => {
+        const patient = patientsMap[payment.patient_id];
         return {
           id: payment.id,
           patientId: payment.patient_id,
@@ -155,24 +140,26 @@ export const paymentService = {
           status: payment.status as PaymentStatus,
           notes: payment.notes || '',
           method: payment.method || 'cash',
-          createdAt: payment.created_at,
-          updatedAt: payment.updated_at,
-          patient: patient ? {
-            id: patient.id,
-            first_name: patient.first_name,
-            last_name: patient.last_name,
-            phone: patient.phone,
-            created_at: patient.created_at
-          } : undefined
+          created_at: payment.created_at,
+          updated_at: payment.updated_at,
+          patient: patient
+            ? {
+                id: patient.id,
+                first_name: patient.first_name,
+                last_name: patient.last_name,
+                phone: patient.phone,
+                created_at: patient.created_at,
+              }
+            : undefined,
         };
       });
-      
+
       return {
-        data: formattedPayments,
-        total: count || 0,
+        data,
+        total: filtered.length,
         page,
         limit,
-        totalPages: Math.ceil((count || 0) / limit)
+        totalPages: Math.ceil(filtered.length / limit),
       };
     } catch (error) {
       console.error('Erreur lors de la récupération des paiements:', error);
@@ -190,19 +177,15 @@ export const paymentService = {
   async getAllPayments(patients: Patient[], range: TimeRange = 'all'): Promise<Payment[]> {
     try {
       const { start, end } = getDateRange(range);
-      
-      // Récupérer tous les paiements depuis Supabase
-      const { data, error } = await supabase
-        .from('payments')
-        .select('*')
-        .gte('date', start.toISOString())
-        .lte('date', end.toISOString())
-        .order('date', { ascending: false });
-      
-      if (error) throw error;
-      
-      // Convertir les données au format attendu et joindre les données des patients
-      return (data || []).map(payment => {
+      const raw = await fetchJson<any[]>(`/api/payments`);
+      const data = (raw || [])
+        .filter((p: any) => {
+          const d = new Date(p.date).getTime();
+          return d >= start.getTime() && d <= end.getTime();
+        })
+        .sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      return (data || []).map((payment: any) => {
         const patient = patients.find(p => p.id === payment.patient_id);
         return {
           id: payment.id,
@@ -247,20 +230,12 @@ export const paymentService = {
         updated_at: new Date().toISOString()
       };
 
-      const { data, error } = await supabase
-        .from('payments')
-        .insert([paymentData])
-        .select()
-        .single();
-      
-      if (error) throw error;
-      
-      // Récupérer les informations du patient
-      const { data: patientData } = await supabase
-        .from('patients')
-        .select('*')
-        .eq('id', payment.patientId)
-        .single();
+      const data = await fetchJson<any>(`/api/payments`, {
+        method: 'POST',
+        body: JSON.stringify(paymentData),
+      });
+
+      const patientData = await fetchJson<any>(`/api/patients/${payment.patientId}`);
       
       const newPayment: Payment = {
         id: data.id,
@@ -293,24 +268,15 @@ export const paymentService = {
   async getPaymentsByPatientId(patientId: string, range: TimeRange = 'all'): Promise<Payment[]> {
     try {
       const { start, end } = getDateRange(range);
-      
-      // Récupérer les paiements du patient depuis Supabase
-      const { data, error } = await supabase
-        .from('payments')
-        .select('*')
-        .eq('patient_id', patientId)
-        .gte('date', start.toISOString())
-        .lte('date', end.toISOString())
-        .order('date', { ascending: false });
-      
-      if (error) throw error;
-      
-      // Récupérer les informations du patient
-      const { data: patientData } = await supabase
-        .from('patients')
-        .select('*')
-        .eq('id', patientId)
-        .single();
+      const raw = await fetchJson<any[]>(`/api/payments?patientId=${encodeURIComponent(patientId)}`);
+      const data = (raw || [])
+        .filter((p: any) => {
+          const d = new Date(p.date).getTime();
+          return d >= start.getTime() && d <= end.getTime();
+        })
+        .sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      const patientData = await fetchJson<any>(`/api/patients/${patientId}`);
       
       // Formater les paiements
       return (data || []).map((payment: any) => ({
@@ -344,25 +310,12 @@ export const paymentService = {
   async getPaymentStats(patientId?: string, range: TimeRange = 'all') {
     try {
       const { start, end } = getDateRange(range);
-      
-      // Construire la requête de base
-      let query = supabase
-        .from('payments')
-        .select('*', { count: 'exact' })
-        .gte('date', start.toISOString())
-        .lte('date', end.toISOString());
-      
-      // Filtrer par patient si spécifié
-      if (patientId) {
-        query = query.eq('patient_id', patientId);
-      }
-      
-      // Exécuter la requête
-      const { data, error } = await query;
-      
-      if (error) throw error;
-      
-      const payments = (data || []) as Array<{
+      const raw = await fetchJson<any[]>(`/api/payments${patientId ? `?patientId=${encodeURIComponent(patientId)}` : ''}`);
+      const payments = (raw || [])
+        .filter((p) => {
+          const d = new Date(p.date).getTime();
+          return d >= start.getTime() && d <= end.getTime();
+        }) as Array<{
         id: string;
         total_amount: number;
         paid_amount: number;
@@ -464,25 +417,11 @@ export const paymentService = {
         return { totalPaid: 0, pendingAmount: 0, totalTransactions: 0 };
     }
     
-    // Récupérer les paiements de la période précédente depuis Supabase
-    let query = supabase
-      .from('payments')
-      .select('*')
-      .gte('date', previousStart.toISOString())
-      .lte('date', previousEnd.toISOString());
-    
-    if (patientId) {
-      query = query.eq('patient_id', patientId);
-    }
-    
-    const { data, error } = await query;
-    
-    if (error) {
-      console.error('Erreur lors de la récupération des statistiques de la période précédente:', error);
-      return { totalPaid: 0, pendingAmount: 0, totalTransactions: 0 };
-    }
-    
-    const payments = data || [];
+    const raw = await fetchJson<any[]>(`/api/payments${patientId ? `?patientId=${encodeURIComponent(patientId)}` : ''}`);
+    const payments = (raw || []).filter((p: any) => {
+      const d = new Date(p.date).getTime();
+      return d >= previousStart.getTime() && d <= previousEnd.getTime();
+    });
     
     return {
       totalPaid: payments

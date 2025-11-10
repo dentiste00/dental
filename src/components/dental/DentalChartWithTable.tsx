@@ -324,22 +324,27 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
                 </TableHeader>
                 <TableBody>
                   {displayRows.length > 0 ? (
-                    displayRows.map((treatment) => (
-                      <TableRow key={treatment.id}>
-                        <TableCell className="font-medium">{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
-                        <TableCell>
-                          {treatment.treatment_date ? new Date(treatment.treatment_date).toLocaleDateString() : "—"}
-                        </TableCell>
-                        <TableCell>{treatment.treatment_type}</TableCell>
-                        <TableCell className="text-right">{(Number(treatment.price ?? 0)).toFixed(2)} €</TableCell>
-                        <TableCell className="text-right">
-                          {(Number(treatment.amount_paid ?? 0)).toFixed(2)} €
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {(Number(treatment.price ?? 0) - Number(treatment.amount_paid ?? 0)).toFixed(2)} €
-                        </TableCell>
-                      </TableRow>
-                    ))
+                    displayRows.map((treatment) => {
+                      const remaining = Math.max(0, Number(treatment.price ?? 0));
+                      const paid = Math.max(0, Number(treatment.amount_paid ?? 0));
+                      const total = remaining + paid;
+                      const paidDisplay = (treatment.status === 'paid' && total > 0)
+                        ? total
+                        : paid;
+                      const toReceive = Math.max(0, total - paidDisplay);
+                      return (
+                        <TableRow key={treatment.id}>
+                          <TableCell className="font-medium">{treatment.tooth_number === 0 ? 'N' : treatment.tooth_number}</TableCell>
+                          <TableCell>
+                            {treatment.treatment_date ? new Date(treatment.treatment_date).toLocaleDateString() : "—"}
+                          </TableCell>
+                          <TableCell>{treatment.treatment_type}</TableCell>
+                          <TableCell className="text-right">{total.toFixed(2)} €</TableCell>
+                          <TableCell className="text-right">{paidDisplay.toFixed(2)} €</TableCell>
+                          <TableCell className="text-right">{toReceive.toFixed(2)} €</TableCell>
+                        </TableRow>
+                      );
+                    })
                   ) : (
                     <TableRow>
                       <TableCell colSpan={6} className="text-center py-4 text-gray-500">
@@ -351,13 +356,30 @@ export function DentalChartWithTable({ treatments, onToothClick, selectedTeeth: 
                     <TableRow className="bg-gray-50 font-semibold">
                       <TableCell colSpan={3} className="text-right">TOTAL</TableCell>
                       <TableCell className="text-right">
-                        {displayRows.reduce((sum, t) => sum + Number(t.price ?? 0), 0).toFixed(2)} €
+                        {displayRows.reduce((sum, t) => {
+                          const remaining = Math.max(0, Number(t.price ?? 0));
+                          const paid = Math.max(0, Number(t.amount_paid ?? 0));
+                          return sum + remaining + paid;
+                        }, 0).toFixed(2)} €
                       </TableCell>
                       <TableCell className="text-right">
-                        {displayRows.reduce((sum, t) => sum + Number(t.amount_paid ?? 0), 0).toFixed(2)} €
+                        {displayRows.reduce((sum, t) => {
+                          const remaining = Math.max(0, Number(t.price ?? 0));
+                          const paid = Math.max(0, Number(t.amount_paid ?? 0));
+                          const total = remaining + paid;
+                          const paidDisplay = (t.status === 'paid' && total > 0) ? total : paid;
+                          return sum + paidDisplay;
+                        }, 0).toFixed(2)} €
                       </TableCell>
                       <TableCell className="text-right">
-                        {displayRows.reduce((sum, t) => sum + (Number(t.price ?? 0) - Number(t.amount_paid ?? 0)), 0).toFixed(2)} €
+                        {displayRows.reduce((sum, t) => {
+                          const remaining = Math.max(0, Number(t.price ?? 0));
+                          const paid = Math.max(0, Number(t.amount_paid ?? 0));
+                          const total = remaining + paid;
+                          const paidDisplay = (t.status === 'paid' && total > 0) ? total : paid;
+                          const toReceive = Math.max(0, total - paidDisplay);
+                          return sum + toReceive;
+                        }, 0).toFixed(2)} €
                       </TableCell>
                     </TableRow>
                   )}

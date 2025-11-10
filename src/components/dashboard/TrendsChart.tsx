@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { TrendingUp, BarChart3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchJson } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/format";
 
@@ -19,45 +19,31 @@ export function TrendsChart() {
       const trends: MonthlyData[] = [];
       const now = new Date();
 
+      // Charger toutes les données nécessaires une fois
+      const [allPayments, allPatients, allAppointments] = await Promise.all([
+        fetchJson<Array<{ paid_amount: number; status: string; date: string }>>('/api/payments'),
+        fetchJson<Array<{ id: string; created_at: string }>>('/api/patients'),
+        fetchJson<Array<{ id: string; date: string }>>('/api/appointments'),
+      ]);
+
       // Générer les 6 derniers mois
       for (let i = 5; i >= 0; i--) {
         const monthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const monthStart = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1).toISOString().split('T')[0];
-        const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).toISOString().split('T')[0];
-        
+        const monthStart = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+        const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
+        const startISO = monthStart.toISOString().split('T')[0];
+        const endISO = monthEnd.toISOString().split('T')[0];
         const monthName = monthDate.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' });
 
         try {
-          // Revenus du mois
-          const { data: payments } = await supabase
-            .from('payments')
-            .select('paid_amount')
-            .gte('date', monthStart)
-            .lte('date', monthEnd)
-            .eq('status', 'paid');
+          const monthRevenue = (allPayments || [])
+            .filter(p => p.status === 'paid' && p.date >= startISO && p.date <= endISO)
+            .reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
 
-          const revenue = (payments || []).reduce((sum, p) => sum + (Number(p.paid_amount) || 0), 0);
+          const monthPatients = (allPatients || []).filter(p => (p.created_at || '').slice(0, 10) >= startISO && (p.created_at || '').slice(0, 10) <= endISO).length;
+          const monthAppointments = (allAppointments || []).filter(a => a.date >= startISO && a.date <= endISO).length;
 
-          // Nouveaux patients du mois
-          const { data: patients } = await supabase
-            .from('patients')
-            .select('id')
-            .gte('created_at', monthStart)
-            .lte('created_at', monthEnd);
-
-          // Rendez-vous du mois
-          const { data: appointments } = await supabase
-            .from('appointments')
-            .select('id')
-            .gte('date', monthStart)
-            .lte('date', monthEnd);
-
-          trends.push({
-            month: monthName,
-            revenue,
-            patients: patients?.length || 0,
-            appointments: appointments?.length || 0
-          });
+          trends.push({ month: monthName, revenue: monthRevenue, patients: monthPatients, appointments: monthAppointments });
         } catch (error) {
           console.error(`Erreur pour ${monthName}:`, error);
           trends.push({ month: monthName, revenue: 0, patients: 0, appointments: 0 });

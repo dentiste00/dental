@@ -1,10 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 import { fr } from 'date-fns/locale';
 import { fetchJson } from "@/lib/api";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import { CheckCircle } from "lucide-react";
 
 interface PatientData {
   id: string;
@@ -25,6 +29,7 @@ interface Appointment {
   created_at: string;
   updated_at: string;
   patients?: PatientData;
+  lateness_records?: Array<{ minutes: number; recorded_at: string }>;
 }
 
 const fetchTodaysAppointments = async (): Promise<Appointment[]> => {
@@ -68,6 +73,8 @@ const fetchTodaysAppointments = async (): Promise<Appointment[]> => {
 };
 
 export function TodaysAppointments() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
   const { data: appointments = [], isLoading, error, refetch } = useQuery({
     queryKey: ['todaysAppointments'],
     queryFn: fetchTodaysAppointments,
@@ -81,6 +88,10 @@ export function TodaysAppointments() {
   React.useEffect(() => {
     refetch();
   }, [refetch]);
+
+  // Déclarer tous les hooks avant tout return conditionnel
+  const latenessOptions = React.useMemo(() => Array.from({ length: 24 }, (_, i) => (i + 1) * 5), []); // 5..120
+  const [completingId, setCompletingId] = React.useState<string | null>(null);
 
   if (isLoading) {
     return (
@@ -128,6 +139,51 @@ export function TodaysAppointments() {
       </Card>
     );
   }
+
+  const handleAddLateness = async (appointmentId: string, minutesStr: string) => {
+    const minutes = Number(minutesStr);
+    if (!minutes || Number.isNaN(minutes)) return;
+    try {
+      await fetchJson(`/api/appointments/${appointmentId}/lateness`, {
+        method: 'POST',
+        body: JSON.stringify({ minutes })
+      });
+      toast({ title: 'Retard enregistré', description: `${minutes} minutes` });
+      await refetch();
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible d\'enregistrer le retard' });
+    }
+  };
+
+  const handleMarkCompleted = async (appointment: Appointment) => {
+    if (completingId) return; // évite les clics multiples
+    setCompletingId(appointment.id);
+    try {
+      const payload = {
+        date: appointment.date || appointment.appointment_date,
+        time: appointment.time || `${(appointment.appointment_time || '').slice(0,5)}:00`,
+        type: appointment.type,
+        status: 'completed',
+        notes: appointment.notes ?? null,
+      };
+
+      await fetchJson(`/api/appointments/${appointment.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+
+      toast({ title: 'Rendez-vous terminé', description: 'Le statut a été mis à jour.' });
+      await refetch();
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+    } catch (e) {
+      console.error('Mark appointment completed failed:', e);
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de marquer le rendez-vous comme terminé.' });
+    } finally {
+      setCompletingId(null);
+    }
+  };
 
   // Pas de logs verbeux en production
 
@@ -181,21 +237,58 @@ export function TodaysAppointments() {
                       <p className="text-sm text-muted-foreground capitalize">
                         {appointment.type?.toLowerCase() || 'Non spécifié'}
                       </p>
+                      {Array.isArray(appointment.lateness_records) && appointment.lateness_records.length > 0 && (
+                        <div className="mt-1 text-xs">
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            Retard: {appointment.lateness_records[0].minutes} min
+                          </span>
+                        </div>
+                      )}
+                      <div className="mt-2">
+                        <Select onValueChange={(v) => handleAddLateness(appointment.id, v)}>
+                          <SelectTrigger className="h-8 w-[220px] text-xs">
+                            <SelectValue placeholder="Enregistrer un retard (min)" />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-64">
+                            {latenessOptions.map((m) => (
+                              <SelectItem key={m} value={String(m)}>{m} minutes</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
-                    <span className={cn(
-                      "text-xs px-2 py-1 rounded-full capitalize",
-                      appointment.status === "confirmed" 
-                        ? "bg-green-100 text-green-800" 
-                        : appointment.status === "cancelled"
-                        ? "bg-red-100 text-red-800"
-                        : "bg-yellow-100 text-yellow-800"
-                    )}>
-                      {appointment.status === "confirmed" 
-                        ? "Confirmé" 
-                        : appointment.status === "cancelled"
-                        ? "Annulé"
-                        : "En attente"}
-                    </span>
+                    <div className="flex flex-col items-end gap-2">
+                      <span className={cn(
+                        "text-xs px-2 py-1 rounded-full capitalize",
+                        appointment.status === "completed"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : appointment.status === "confirmed"
+                          ? "bg-green-100 text-green-800"
+                          : appointment.status === "cancelled"
+                          ? "bg-red-100 text-red-800"
+                          : "bg-yellow-100 text-yellow-800"
+                      )}>
+                        {appointment.status === "completed"
+                          ? "Terminé"
+                          : appointment.status === "confirmed"
+                          ? "Confirmé"
+                          : appointment.status === "cancelled"
+                          ? "Annulé"
+                          : "En attente"}
+                      </span>
+                      {appointment.status !== 'completed' && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-emerald-600 hover:text-emerald-700"
+                          onClick={() => handleMarkCompleted(appointment)}
+                          disabled={completingId === appointment.id}
+                          aria-label="Marquer comme terminé"
+                        >
+                          <CheckCircle className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })

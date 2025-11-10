@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { format, parseISO, startOfDay, endOfDay } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -49,13 +49,30 @@ interface PatientTransaction {
 export function TransactionsPage() {
   const navigate = useNavigate();
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
-  const [exportRange, setExportRange] = useState<DateRange | undefined>();
+  const [dateRange, setDateRange] = useState<DateRange | undefined>();
+  const hasCustomRange = Boolean(dateRange?.from || dateRange?.to);
 
   // Récupérer toutes les transactions via le hook connecté aux traitements
-  const { payments: allPayments, isLoading } = usePayments();
+  const { payments: allPayments, isLoading } = usePayments(undefined, 'all', { start: dateRange?.from, end: dateRange?.to });
 
   // Grouper les transactions par patient
-  const patientTransactions = allPayments?.reduce<PatientTransaction[]>((acc, payment) => {
+  const filteredPayments = useMemo(() => {
+    if (!hasCustomRange) {
+      return allPayments;
+    }
+
+    return allPayments.filter(payment => {
+      const date = parseISO(payment.date);
+      const from = dateRange?.from ? startOfDay(dateRange.from) : undefined;
+      const to = dateRange?.to ? endOfDay(dateRange.to) : undefined;
+
+      const afterStart = from ? date >= from : true;
+      const beforeEnd = to ? date <= to : true;
+      return afterStart && beforeEnd;
+    });
+  }, [allPayments, hasCustomRange, dateRange]);
+
+  const groupedTransactions = filteredPayments?.reduce<PatientTransaction[]>((acc, payment) => {
     const existingPatient = acc.find(p => p.patientId === payment.patientId);
     
     if (existingPatient) {
@@ -95,6 +112,15 @@ export function TransactionsPage() {
     return acc;
   }, [] as PatientTransaction[]) || [];
 
+  const patientTransactions = useMemo(
+    () => groupedTransactions.filter(tx => tx.payments.length > 0),
+    [groupedTransactions]
+  );
+
+  useEffect(() => {
+    setExpandedRows({});
+  }, [dateRange?.from, dateRange?.to]);
+
   // Formater le montant en MAD
   const formatAmount = (amount: number) => {
     return new Intl.NumberFormat('fr-MA', {
@@ -129,26 +155,27 @@ export function TransactionsPage() {
     return statusLabels[status as keyof typeof statusLabels] || status;
   };
 
-  const exportRangeLabel = useMemo(() => {
-    if (exportRange?.from && exportRange?.to) {
-      return `${format(exportRange.from, 'dd MMM yyyy', { locale: fr })} — ${format(exportRange.to, 'dd MMM yyyy', { locale: fr })}`;
+  const dateRangeLabel = useMemo(() => {
+    if (dateRange?.from && dateRange?.to) {
+      return `${format(dateRange.from, 'dd MMM yyyy', { locale: fr })} — ${format(dateRange.to, 'dd MMM yyyy', { locale: fr })}`;
     }
-
-    if (exportRange?.from) {
-      return format(exportRange.from, 'dd MMM yyyy', { locale: fr });
+    if (dateRange?.from) {
+      return `Depuis le ${format(dateRange.from, 'dd MMM yyyy', { locale: fr })}`;
     }
-
+    if (dateRange?.to) {
+      return `Jusqu'au ${format(dateRange.to, 'dd MMM yyyy', { locale: fr })}`;
+    }
     return 'Toutes les dates';
-  }, [exportRange]);
+  }, [dateRange]);
 
   const isWithinSelectedRange = (dateString: string) => {
-    if (!exportRange?.from) {
+    if (!dateRange?.from && !dateRange?.to) {
       return true;
     }
 
     const date = parseISO(dateString);
-    const from = startOfDay(exportRange.from);
-    const to = exportRange.to ? endOfDay(exportRange.to) : endOfDay(exportRange.from);
+    const from = dateRange?.from ? startOfDay(dateRange.from) : startOfDay(date);
+    const to = dateRange?.to ? endOfDay(dateRange.to) : endOfDay(dateRange?.from ?? date);
 
     return date >= from && date <= to;
   };
@@ -232,28 +259,29 @@ export function TransactionsPage() {
         <div className="flex items-center space-x-2">
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="h-10">
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {exportRangeLabel}
+              <Button variant="outline" className="h-10 px-4">
+                <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
+                {dateRangeLabel}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto p-0" align="end">
               <Calendar
-                locale={fr}
-                initialFocus
                 mode="range"
-                selected={exportRange}
-                onSelect={setExportRange}
-                numberOfMonths={1}
+                selected={dateRange}
+                onSelect={(range) => setDateRange(range ?? undefined)}
+                numberOfMonths={2}
+                locale={fr}
               />
-              <div className="flex items-center justify-between border-t p-2">
-                <Button variant="ghost" size="sm" onClick={() => setExportRange(undefined)}>
-                  Réinitialiser
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  Sélectionnez une date de début et de fin
-                </span>
-              </div>
+              {(dateRange?.from || dateRange?.to) && (
+                <div className="flex items-center justify-between px-4 py-2 border-t">
+                  <span className="text-sm text-muted-foreground">
+                    {dateRangeLabel}
+                  </span>
+                  <Button variant="ghost" size="sm" onClick={() => setDateRange(undefined)}>
+                    Réinitialiser
+                  </Button>
+                </div>
+              )}
             </PopoverContent>
           </Popover>
           <Button variant="outline" size="sm" className="h-10" onClick={handleExport} disabled={patientTransactions.length === 0}>
@@ -287,7 +315,7 @@ export function TransactionsPage() {
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
           <div className="rounded-md border">
             <Table>
               <TableHeader>
@@ -304,7 +332,7 @@ export function TransactionsPage() {
                 {patientTransactions.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                      Aucun traitement facturé trouvé. Les transactions apparaîtront automatiquement après ajout de traitements avec prix.
+                      Aucun paiement trouvé pour la période sélectionnée.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -348,7 +376,7 @@ export function TransactionsPage() {
                           </Button>
                         </TableCell>
                       </TableRow>
-                      
+
                       {/* Détails des paiements */}
                       <TableRow key={`details-${patientTx.patientId}`} className={expandedRows[patientTx.patientId] ? '' : 'hidden'}>
                         <TableCell colSpan={6} className="p-0">

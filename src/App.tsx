@@ -22,6 +22,7 @@ import { CertificatePage } from "./pages/stationery/certificate";
 import { MedicalCertificateV2 } from "./pages/stationery/certificate/MedicalCertificateV2";
 import { PrescriptionV1 } from "./pages/stationery/prescription/PrescriptionV1";
 import NotFound from "./pages/NotFound";
+import { Settings } from "./pages/Settings";
 
 const queryClient = new QueryClient();
 
@@ -38,6 +39,7 @@ const App = () => (
       >
         <Routes>
           <Route path="/auth" element={<Auth />} />
+          <Route path="/login" element={<Auth />} />
           {/* Redirections automatiques des anciennes routes */}
           <Route path="/dashboard" element={<Navigate to="/" replace />} />
           <Route path="/insurance" element={<Navigate to="/appointments" replace />} />
@@ -65,6 +67,8 @@ const App = () => (
               <Route path="prescription" element={<PrescriptionV1 />} />
               <Route path="templates" element={<TemplatesPage />} />
             </Route>
+            {/* Route pour les paramètres */}
+            <Route path="/settings" element={<Settings />} />
           </Route>
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />

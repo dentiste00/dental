@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { paymentService, Payment } from "@/services/paymentService";
+import { endOfDay, startOfDay } from "date-fns";
+import { paymentService, Payment, type PaymentStatus } from "@/services/paymentService";
 import type { TimeRange } from "@/services/paymentService";
 import type { Patient } from "@/services/patientService";
 import { fetchJson } from "@/lib/api";
@@ -17,7 +18,12 @@ interface PaymentStats {
   };
 }
 
-export const usePayments = (patientId?: string, range: TimeRange = 'all') => {
+interface CustomRange {
+  start?: Date | null;
+  end?: Date | null;
+}
+
+export const usePayments = (patientId?: string, range: TimeRange = 'all', customRange?: CustomRange) => {
   const queryClient = useQueryClient();
   
   // Récupérer la liste des patients depuis le cache ou l'API
@@ -48,34 +54,86 @@ export const usePayments = (patientId?: string, range: TimeRange = 'all') => {
     error,
     refetch: refetchPayments
   } = useQuery<Payment[]>({
-    queryKey: ['payments', patientId, range],
+    queryKey: [
+      'payments',
+      patientId,
+      range,
+      customRange?.start ? startOfDay(customRange.start).toISOString() : null,
+      customRange?.end ? endOfDay(customRange.end).toISOString() : null,
+    ],
     queryFn: async () => {
       console.log('Début de la récupération des paiements via traitements...');
       try {
+        const hasCustomRange = Boolean(customRange?.start || customRange?.end);
+        const start = customRange?.start ? startOfDay(customRange.start) : undefined;
+        const end = customRange?.end ? endOfDay(customRange.end) : undefined;
+        const isWithinBounds = (dateString: string) => {
+          if (!hasCustomRange) return true;
+          const parsed = new Date(dateString);
+          if (Number.isNaN(parsed.getTime())) return true;
+          const afterStart = start ? parsed >= start : true;
+          const beforeEnd = end ? parsed <= end : true;
+          return afterStart && beforeEnd;
+        };
+
+        const treatmentToPayment = (t: any, patientRef: any): Payment | null => {
+          const normalizedPatient = patientRef || (patientId ? (patients as any[]).find(p => p.id === patientId) : undefined);
+          const rawRemaining = Number(t.price ?? 0);
+          const rawPaid = Number(t.amount_paid ?? 0);
+          const total = rawRemaining + rawPaid;
+
+          if (!Number.isFinite(total) || total <= 0) {
+            return null;
+          }
+
+          const baseStatus = String(t.status || '').toLowerCase();
+          const paidAmount = rawPaid > 0 ? rawPaid : (baseStatus === 'paid' ? total : 0);
+          const remainingAmount = Math.max(0, total - paidAmount);
+
+          let status: PaymentStatus;
+          if (baseStatus === 'cancelled') {
+            status = 'cancelled';
+          } else if (baseStatus === 'paid' || remainingAmount <= 0) {
+            status = 'paid';
+          } else if (baseStatus === 'partially_paid' || (paidAmount > 0 && remainingAmount > 0)) {
+            status = 'partially_paid';
+          } else {
+            status = 'pending';
+          }
+
+          const paymentDate = t.treatment_date || t.created_at || new Date().toISOString();
+          if (!isWithinBounds(paymentDate)) {
+            return null;
+          }
+
+          return {
+            id: t.id,
+            patientId: String(normalizedPatient?.id || patientId || t.patient_id || ''),
+            amount: total,
+            paidAmount,
+            remainingAmount,
+            status,
+            date: paymentDate,
+            notes: `Dent ${t.tooth_number ?? '—'} • ${t.treatment_type || 'Traitement'}${t.notes ? ` • ${t.notes}` : ''}`,
+            method: t.method || 'cash',
+            type: 'treatment',
+            patient: normalizedPatient,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+          };
+        };
+
         if (patientId) {
           // Récupérer les traitements pour un patient spécifique
           console.log(`Récupération des traitements pour le patient ${patientId}...`);
           const treatmentsData = await fetchJson<any[]>(`/api/treatments?patientId=${patientId}`);
-          const treatmentsWithPrice = (treatmentsData || []).filter(t => t.price && Number(t.price) > 0);
-          
-          // Convertir en format Payment
-          const treatmentPayments: Payment[] = treatmentsWithPrice.map(t => ({
-            id: t.id,
-            patientId: patientId,
-            amount: Number(t.price) || 0,
-            paidAmount: Number(t.amount_paid) || 0,
-            remainingAmount: (Number(t.price) || 0) - (Number(t.amount_paid) || 0),
-            status: (Number(t.amount_paid) || 0) >= (Number(t.price) || 0) ? 'paid' : 
-                   (Number(t.amount_paid) || 0) > 0 ? 'pending' : 'pending',
-            date: t.treatment_date || t.created_at || new Date().toISOString(),
-            notes: `Dent ${t.tooth_number} • ${t.treatment_type}${t.notes ? ` • ${t.notes}` : ''}`,
-            method: 'cash',
-            type: 'treatment',
-            patient: (patients as any[]).find(p => p.id === patientId)
-          }));
-          
+          const patientRef = (patients as any[]).find(p => p.id === patientId);
+          const treatmentPayments = (treatmentsData || [])
+            .map((t) => treatmentToPayment(t, patientRef))
+            .filter((p): p is Payment => Boolean(p));
+
           console.log('Paiements via traitements récupérés:', treatmentPayments);
-          return treatmentPayments;
+          return treatmentPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         } else {
           // Récupérer tous les traitements de tous les patients
           console.log('Récupération de tous les traitements via tous les patients...');
@@ -86,23 +144,10 @@ export const usePayments = (patientId?: string, range: TimeRange = 'all') => {
           for (const patient of patients as any[]) {
             try {
               const treatmentsData = await fetchJson<any[]>(`/api/treatments?patientId=${patient.id}`);
-              const treatmentsWithPrice = (treatmentsData || []).filter(t => t.price && Number(t.price) > 0);
-              
-              const patientPayments: Payment[] = treatmentsWithPrice.map(t => ({
-                id: t.id,
-                patientId: patient.id,
-                amount: Number(t.price) || 0,
-                paidAmount: Number(t.amount_paid) || 0,
-                remainingAmount: (Number(t.price) || 0) - (Number(t.amount_paid) || 0),
-                status: (Number(t.amount_paid) || 0) >= (Number(t.price) || 0) ? 'paid' : 
-                       (Number(t.amount_paid) || 0) > 0 ? 'pending' : 'pending',
-                date: t.treatment_date || t.created_at || new Date().toISOString(),
-                notes: `Dent ${t.tooth_number} • ${t.treatment_type}${t.notes ? ` • ${t.notes}` : ''}`,
-                method: 'cash',
-                type: 'treatment',
-                patient: patient
-              }));
-              
+              const patientPayments = (treatmentsData || [])
+                .map((t) => treatmentToPayment(t, patient))
+                .filter((p): p is Payment => Boolean(p));
+
               allPayments.push(...patientPayments);
             } catch (error) {
               console.log(`Pas de traitements pour le patient ${patient.id}`);
@@ -113,10 +158,21 @@ export const usePayments = (patientId?: string, range: TimeRange = 'all') => {
           try {
             const manualPayments = await paymentService.getPayments(1000, 1, range);
             console.log('Paiements manuels récupérés:', manualPayments);
-            return [...allPayments, ...manualPayments.data];
+            const manualFiltered = manualPayments.data
+              .map((payment) => ({
+                ...payment,
+                amount: Number(payment.amount) || 0,
+                paidAmount: Number(payment.paidAmount) || 0,
+                remainingAmount: Number(payment.remainingAmount ?? (payment.amount - payment.paidAmount)) || 0,
+                date: payment.date || payment.created_at || new Date().toISOString(),
+              }))
+              .filter((payment) => payment.amount > 0 && isWithinBounds(payment.date));
+
+            const combined = [...allPayments, ...manualFiltered];
+            return combined.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
           } catch (e) {
             console.log('Pas de paiements manuels, utilisation des traitements uniquement');
-            return allPayments;
+            return allPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
           }
         }
       } catch (error) {

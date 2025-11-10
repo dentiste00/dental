@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { NavLink } from "react-router-dom";
 import { 
   Users, 
@@ -8,13 +8,25 @@ import {
   Home,
   CreditCard,
   FileText,
-  DollarSign
+  DollarSign,
+  Settings
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
+import { fetchJson } from "@/lib/api";
 
-const navigation = [
+type Role = 'doctor' | 'assistant' | null;
+
+type NavigationItem = {
+  name: string;
+  href: string;
+  icon: typeof Users;
+  subItems?: { name: string; href: string }[];
+  roles?: Array<'doctor' | 'assistant'>;
+};
+
+const navigationItems: NavigationItem[] = [
   { name: "Tableau de bord", href: "/", icon: Home },
   { name: "Patients", href: "/patients", icon: Users },
   { name: "Rendez-vous", href: "/appointments", icon: Calendar },
@@ -22,6 +34,7 @@ const navigation = [
     name: "Paiements", 
     href: "/payments", 
     icon: DollarSign,
+    roles: ["doctor"],
     subItems: [
       { name: "Aperçu", href: "/payments/overview" },
       { name: "Transactions", href: "/payments/transactions" }
@@ -31,19 +44,36 @@ const navigation = [
     name: "Papeterie", 
     href: "/stationery", 
     icon: FileText,
+    roles: ["doctor"],
     subItems: [
       { name: "Modèles", href: "/stationery/templates" }
     ]
   },
+  { name: "Paramètres", href: "/settings", icon: Settings, roles: ["doctor"] },
 ];
 
 export function Sidebar() {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [role, setRole] = useState<Role>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
 
   const toggleSidebar = () => {
     setIsCollapsed(!isCollapsed);
   };
+
+  useEffect(() => {
+    let mounted = true;
+    fetchJson<{ role?: 'doctor' | 'assistant' }>("/api/auth/me", { headers: { "X-Skip-Auth-Redirect": "1" } })
+      .then((u) => { if (mounted) setRole((u?.role as Role) || null); })
+      .catch(() => { if (mounted) setRole(null); });
+    return () => { mounted = false; };
+  }, []);
+
+  const navigation = useMemo(() => {
+    if (role === 'doctor') return navigationItems;
+    // Assistante: masquer éléments réservés au docteur
+    return navigationItems.filter(item => !item.roles);
+  }, [role]);
 
   // Fermer le sidebar quand on clique en dehors
   useEffect(() => {
@@ -177,7 +207,7 @@ export function Sidebar() {
           {!isCollapsed && (
             <div className="flex-1">
               <p className="text-sm font-medium text-foreground hover:text-primary transition-colors">🌸Dr IKRAM 🌸</p>
-              <p className="text-xs text-muted-foreground hover:text-muted-foreground/80 transition-colors">la Meilleure Dentiste </p>
+              <p className="text-xs text-muted-foreground hover:text-muted-foreground/80 transition-colors">la Meilleure ❤️ </p>
             </div>
           )}
         </div>

@@ -86,9 +86,10 @@ interface SupabasePatient {
 interface PatientPaymentsProps {
   patientId: string;
   patientName?: string;
+  onShowTreatmentHistory?: (treatmentId: string) => void;
 }
 
-export function PatientPayments({ patientId }: PatientPaymentsProps) {
+export function PatientPayments({ patientId, onShowTreatmentHistory }: PatientPaymentsProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [patient, setPatient] = useState<Patient | null>(null);
@@ -126,22 +127,36 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
     try {
       setIsLoading(true);
       
-      // Récupérer les traitements avec prix pour ce patient
+      // Récupérer tous les traitements (même ceux soldés dont price=0)
       const treatmentsData = await fetchJson<any[]>(`/api/treatments?patientId=${patientId}`);
-      const treatmentsWithPrice = (treatmentsData || []).filter(t => t.price && Number(t.price) > 0);
       
-      // Convertir les traitements en format de paiements
-      const treatmentPayments: PaymentUI[] = treatmentsWithPrice.map(t => ({
-        id: t.id,
-        amount: Number(t.price) || 0,
-        paidAmount: Number(t.amount_paid) || 0,
-        status: t.status || 'pending',
-        type: 'treatment',
-        notes: `Dent ${t.tooth_number} • ${t.treatment_type}${t.notes ? ` • ${t.notes}` : ''}`,
-        date: t.treatment_date || t.created_at || new Date().toISOString(),
-        treatmentType: t.treatment_type,
-        toothNumber: t.tooth_number
-      }));
+      // Convertir les traitements en format de paiements avec total = payé + reste
+      const treatmentPayments: PaymentUI[] = (treatmentsData || [])
+        .filter(t => {
+          const price = Math.max(0, Number(t.price) || 0);
+          const paid = Math.max(0, Number(t.amount_paid) || 0);
+          const status = String(t.status || '').toLowerCase();
+          // Inclure si un montant existe ou statut significatif
+          return price > 0 || paid > 0 || ['paid','partially_paid','partial'].includes(status);
+        })
+        .map(t => {
+          const remaining = Math.max(0, Number(t.price) || 0);
+          const paid = Math.max(0, Number(t.amount_paid) || 0);
+          const total = paid + remaining;
+          const status = String(t.status || '').toLowerCase();
+          const paidAmount = status === 'paid' && total > 0 ? total : paid;
+          return {
+            id: t.id,
+            amount: total,
+            paidAmount,
+            status: t.status || 'pending',
+            type: 'treatment',
+            notes: `Dent ${t.tooth_number} • ${t.treatment_type}${t.notes ? ` • ${t.notes}` : ''}`,
+            date: t.treatment_date || t.created_at || new Date().toISOString(),
+            treatmentType: t.treatment_type,
+            toothNumber: t.tooth_number
+          } as PaymentUI;
+        });
       
       // Récupérer aussi les paiements manuels s'il y en a
       try {
@@ -275,7 +290,9 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
 
   // Calculer le reste à payer pour chaque paiement
   const calculateRemainingAmount = (payment: PaymentUI) => {
-    return payment.amount - (payment.paidAmount || 0);
+    const total = Math.max(0, Number(payment.amount) || 0);
+    const paid = Math.max(0, Number(payment.paidAmount) || 0);
+    return Math.max(0, total - paid);
   };
 
   // Calculer le statut basé sur les montants
@@ -550,10 +567,14 @@ export function PatientPayments({ patientId }: PatientPaymentsProps) {
                           variant="ghost"
                           size="sm"
                           onClick={() => {
-                            toast.info('Modification disponible dans l\'onglet Traitements & Facturation');
+                            if (onShowTreatmentHistory) {
+                              onShowTreatmentHistory(payment.id);
+                            } else {
+                              toast.info("Historique disponible depuis l'onglet Traitements & Facturation");
+                            }
                           }}
                         >
-                          Voir traitement
+                          Historique
                         </Button>
                       ) : (
                         <Button

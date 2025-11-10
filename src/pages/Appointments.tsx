@@ -6,15 +6,17 @@ import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/componen
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { usePatients, useAddPatient, useDeletePatient } from "@/hooks/usePatients";
 import { fetchJson } from "@/lib/api";
 import { format, addDays, startOfWeek, addWeeks, formatISO, parseISO, isSameDay, isToday, isBefore, addHours } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Appointment {
   id: string;
@@ -28,6 +30,7 @@ interface Appointment {
     first_name: string;
     last_name: string;
   };
+  lateness_records?: Array<{ minutes: number; recorded_at: string }>;
 }
 
 interface Patient {
@@ -49,9 +52,14 @@ export function Appointments() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [openNew, setOpenNew] = useState(false);
-  const [selectedTimeSlot, setSelectedTimeSlot] = useState<{ date: Date; hour: number } | null>(null);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<{ date: Date; time: string } | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [openEdit, setOpenEdit] = useState(false);
+  const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
+  const [openDelete, setOpenDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
+  const [deleting, setDeleting] = useState(false);
   
   // Utiliser les hooks partagés pour les patients
   const { data: patients = [], isLoading: patientsLoading } = usePatients();
@@ -70,8 +78,8 @@ export function Appointments() {
   const { toast } = useToast();
 
   // Ouvrir le formulaire avec une date et une heure prédéfinies
-  const handleTimeSlotClick = (date: Date, hour: number) => {
-    setSelectedTimeSlot({ date, hour });
+  const handleTimeSlotClick = (date: Date, time: string) => {
+    setSelectedTimeSlot({ date, time });
     setSelectedDate(date);
     setOpenNew(true);
   };
@@ -82,9 +90,16 @@ export function Appointments() {
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   }, [currentDate]);
 
-  // Heures de travail (de 8h à 20h)
-  const workHours = useMemo(() => {
-    return Array.from({ length: 13 }, (_, i) => 8 + i); // De 8h à 20h (13 créneaux)
+  // Créneaux de travail (de 8h à 20h par quart d'heure)
+  const timeSlots = useMemo(() => {
+    const slots: string[] = [];
+    for (let hour = 8; hour <= 20; hour++) {
+      for (const minutes of [0, 15, 30, 45]) {
+        if (hour === 20 && minutes > 0) continue; // Pas de créneau après 20h
+        slots.push(`${hour.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`);
+      }
+    }
+    return slots;
   }, []);
 
   // Filtrer les rendez-vous par jour
@@ -160,6 +175,25 @@ export function Appointments() {
     }
   };
 
+  // Lateness handling (5..120 min)
+  const latenessOptions = useMemo(() => Array.from({ length: 24 }, (_, i) => (i + 1) * 5), []);
+  const handleAddLateness = async (appointmentId: string, minutesStr: string) => {
+    const minutes = Number(minutesStr);
+    if (!minutes || Number.isNaN(minutes)) return;
+    try {
+      await fetchJson(`/api/appointments/${appointmentId}/lateness`, {
+        method: 'POST',
+        body: JSON.stringify({ minutes })
+      });
+      toast({ title: 'Retard enregistré', description: `${minutes} minutes` });
+      await fetchAppointments();
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'Erreur', description: "Impossible d'enregistrer le retard" });
+    }
+  };
+
   // Fonction pour ajouter un nouveau patient
   const handleAddNewPatient = async () => {
     if (!newPatientForm.first_name || !newPatientForm.last_name) {
@@ -232,12 +266,12 @@ export function Appointments() {
     try {
       // Utiliser l'heure sélectionnée si disponible, sinon utiliser le formulaire
       const time = selectedTimeSlot 
-        ? `${selectedTimeSlot.hour.toString().padStart(2, '0')}:00`
-        : formData.get("time") as string;
+        ? selectedTimeSlot.time
+        : (formData.get("time") as string);
       
       const date = selectedTimeSlot 
         ? format(selectedTimeSlot.date, 'yyyy-MM-dd')
-        : formData.get("date") as string;
+        : (formData.get("date") as string);
 
       await fetchJson(`/api/appointments`, {
         method: 'POST',
@@ -274,6 +308,53 @@ export function Appointments() {
   };
 
 
+  // Edit existing appointment
+  const handleSubmitEdit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingAppointment) return;
+    const formData = new FormData(e.currentTarget);
+    try {
+      await fetchJson(`/api/appointments/${editingAppointment.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          date: formData.get('date'),
+          time: (formData.get('time') as string)?.slice(0, 5),
+          type: formData.get('treatment'),
+          status: formData.get('status'),
+          notes: formData.get('notes'),
+        })
+      });
+      toast({ title: 'Rendez-vous mis à jour' });
+      setOpenEdit(false);
+      setEditingAppointment(null);
+      await fetchAppointments();
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (error) {
+      console.error('Erreur mise à jour RDV:', error);
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Mise à jour échouée' });
+    }
+  };
+
+  // Delete an appointment
+  const handleDeleteAppointment = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await fetchJson(`/api/appointments/${deleteTarget.id}`, { method: 'DELETE' });
+      toast({ title: 'Rendez-vous supprimé' });
+      await fetchAppointments();
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+    } catch (error) {
+      console.error('Erreur suppression RDV:', error);
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Suppression échouée' });
+    }
+    setDeleting(false);
+    setOpenDelete(false);
+    setDeleteTarget(null);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -309,7 +390,7 @@ export function Appointments() {
                   <div className="bg-blue-50 p-3 rounded-md mb-4">
                     <p className="text-sm text-blue-800">
                       Création d'un rendez-vous le {format(selectedTimeSlot.date, 'EEEE d MMMM yyyy', { locale: fr })}
-                      à {selectedTimeSlot.hour}h00
+                      à {selectedTimeSlot.time.replace(':', 'h')}
                     </p>
                   </div>
                 )}
@@ -446,7 +527,8 @@ export function Appointments() {
                       name="time" 
                       type="time" 
                       required 
-                      defaultValue={selectedTimeSlot ? `${selectedTimeSlot.hour.toString().padStart(2, '0')}:00` : ''}
+                      step={900}
+                      defaultValue={selectedTimeSlot ? selectedTimeSlot.time : ''}
                     />
                   </div>
                 </div>
@@ -491,24 +573,32 @@ export function Appointments() {
           <div className="flex items-center space-x-4">
             <CalendarIcon className="h-5 w-5 text-primary" />
             <div className="flex space-x-2">
-              {weekDays.map((date) => (
-                <Button
-                  key={date.toISOString()}
-                  variant={isSameDay(date, selectedDate) ? "default" : "outline"}
-                  onClick={() => setSelectedDate(date)}
-                  className="h-auto p-3 flex flex-col items-center"
-                >
-                  <span className="text-xs font-medium">
-                    {format(date, 'EEE', { locale: fr })}
-                  </span>
-                  <span className="text-lg font-bold">
-                    {format(date, 'd')}
-                  </span>
-                  <span className="text-xs">
-                    {new Date(date).toLocaleDateString('fr-FR', { month: 'short' })}
-                  </span>
-                </Button>
-              ))}
+              {loading ? (
+                Array.from({ length: 7 }).map((_, i) => (
+                  <div key={i} className="h-[68px] w-[64px]">
+                    <Skeleton className="h-full w-full rounded-md" />
+                  </div>
+                ))
+              ) : (
+                weekDays.map((date) => (
+                  <Button
+                    key={date.toISOString()}
+                    variant={isSameDay(date, selectedDate) ? "default" : "outline"}
+                    onClick={() => setSelectedDate(date)}
+                    className="h-auto p-3 flex flex-col items-center"
+                  >
+                    <span className="text-xs font-medium">
+                      {format(date, 'EEE', { locale: fr })}
+                    </span>
+                    <span className="text-lg font-bold">
+                      {format(date, 'd')}
+                    </span>
+                    <span className="text-xs">
+                      {new Date(date).toLocaleDateString('fr-FR', { month: 'short' })}
+                    </span>
+                  </Button>
+                ))
+              )}
             </div>
           </div>
         </CardContent>
@@ -526,11 +616,27 @@ export function Appointments() {
         </CardHeader>
         <CardContent className="space-y-4">
           {loading ? (
-            <div className="text-center py-12">
-              <p className="text-muted-foreground">Chargement...</p>
+            <div className="space-y-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="grid grid-cols-8 gap-0">
+                  <div className="p-2 border-r border-border">
+                    <Skeleton className="h-4 w-10 ml-auto" />
+                  </div>
+                  {Array.from({ length: 7 }).map((__, j) => (
+                    <div key={j} className="p-2 border-r border-border">
+                      <Skeleton className="h-12 w-full" />
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           ) : (
             <div className="overflow-x-auto">
+              {getAppointmentsForDay(selectedDate).length === 0 && (
+                <div className="mb-3 px-3 py-2 text-sm text-muted-foreground bg-muted/40 rounded border">
+                  Aucun rendez-vous pour la journée sélectionnée.
+                </div>
+              )}
               <div className="min-w-max">
                 {/* En-têtes des jours */}
                 <div className="grid grid-cols-8 border-b border-border">
@@ -560,61 +666,178 @@ export function Appointments() {
 
                 {/* Lignes des heures */}
                 <div className="divide-y divide-border">
-                  {workHours.map((hour, hourIndex) => {
-                    const timeSlot = `${hour.toString().padStart(2, '0')}:00`;
-                    
-                    return (
-                      <div key={hour} className="grid grid-cols-8">
-                        <div className="p-2 border-r border-border text-sm text-muted-foreground flex items-center justify-end pr-4">
-                          {timeSlot}
-                        </div>
-                        
-                        {weekDays.map((day, dayIndex) => {
-                          const dayAppointments = getAppointmentsForDay(day).filter(apt => {
-                            const [aptHour] = apt.time.split(':');
-                            return parseInt(aptHour) === hour;
-                          });
+                  {timeSlots.map((slot) => (
+                    <div key={slot} className="grid grid-cols-8">
+                      <div className="p-2 border-r border-border text-sm text-muted-foreground flex items-center justify-end pr-4">
+                        {slot}
+                      </div>
 
-                          return (
-                            <div 
-                              key={dayIndex} 
-                              className={cn(
-                                "p-1 border-r border-border min-h-16 cursor-pointer hover:bg-accent/10 transition-colors",
-                                isToday(day) && "bg-primary/5",
-                                isSameDay(day, selectedDate) && "bg-accent/20"
-                              )}
-                              onClick={() => handleTimeSlotClick(day, hour)}
-                            >
-                              {dayAppointments.map((appointment) => (
+                      {weekDays.map((day, dayIndex) => {
+                        const dayAppointments = getAppointmentsForDay(day).filter(apt => {
+                          const aptSlot = (apt.time || '').slice(0, 5);
+                          return aptSlot === slot;
+                        });
+
+                        return (
+                          <div 
+                            key={`${slot}-${dayIndex}`} 
+                            className={cn(
+                              "p-1 border-r border-border min-h-16 cursor-pointer hover:bg-accent/10 transition-colors",
+                              isToday(day) && "bg-primary/5",
+                              isSameDay(day, selectedDate) && "bg-accent/20"
+                            )}
+                            onClick={() => handleTimeSlotClick(day, slot)}
+                          >
+                            {dayAppointments.map((appointment) => {
+                              const statusInfo = statusConfig[appointment.status] || statusConfig['scheduled'];
+                              return (
                                 <div
                                   key={appointment.id}
-                                  className={cn(
-                                    "p-2 mb-1 rounded text-xs cursor-pointer",
-                                    statusConfig[appointment.status]?.className,
-                                    "truncate"
-                                  )}
-                                  title={`${appointment.time} - ${appointment.patients?.first_name} ${appointment.patients?.last_name} - ${appointment.type}`}
+                                  className="group mb-2 flex flex-col rounded-lg border border-border bg-card/95 p-3 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"
+                                  title={`${appointment.time.slice(0,5)} - ${appointment.patients?.first_name} ${appointment.patients?.last_name} - ${appointment.type}`}
                                 >
-                                  <div className="font-medium truncate">
-                                    {appointment.patients?.first_name} {appointment.patients?.last_name?.charAt(0)}.
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="space-y-1">
+                                      <p className="text-sm font-semibold text-foreground">
+                                        {appointment.patients?.first_name} {appointment.patients?.last_name?.charAt(0)}.
+                                      </p>
+                                      <p className="text-xs text-muted-foreground">
+                                        {appointment.type}
+                                      </p>
+                                    </div>
+                                    <Badge className={cn("px-2 py-1 text-[11px] uppercase tracking-wide", statusInfo?.className)}>
+                                      {statusInfo?.label || 'Planifié'}
+                                    </Badge>
                                   </div>
-                                  <div className="text-xs opacity-80 truncate">
-                                    {appointment.type}
+
+                                  <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+                                    <span className="font-medium text-foreground">{appointment.time.slice(0, 5)} </span>
+                                    {Array.isArray(appointment.lateness_records) && appointment.lateness_records.length > 0 && (
+                                      <span className="rounded-md bg-amber-100 px-2 py-0.5 text-amber-800">
+                                        Retard: {appointment.lateness_records[0].minutes} min
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="mt-2">
+                                    <Select onValueChange={(v) => handleAddLateness(appointment.id, v)}>
+                                      <SelectTrigger className="h-8 w-full text-xs">
+                                        <SelectValue placeholder="Enregistrer un retard (min)" />
+                                      </SelectTrigger>
+                                      <SelectContent className="max-h-64 text-xs">
+                                        {latenessOptions.map((m) => (
+                                          <SelectItem key={m} value={String(m)}>{m} minutes</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+
+                                  <div className="mt-3 flex gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      className="flex-1 text-xs"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingAppointment(appointment);
+                                        setOpenEdit(true);
+                                      }}
+                                    >
+                                      Modifier
+                                    </Button>
+                                    <Button
+                                      variant="destructive"
+                                      size="sm"
+                                      className="flex-1 text-xs"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setDeleteTarget(appointment);
+                                        setOpenDelete(true);
+                                      }}
+                                    >
+                                      Supprimer
+                                    </Button>
                                   </div>
                                 </div>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
           )}
         </CardContent>
       </Card>
+      {/* Edit Appointment Dialog */}
+      <Dialog open={openEdit} onOpenChange={(o) => { setOpenEdit(o); if (!o) setEditingAppointment(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Modifier le rendez-vous</DialogTitle>
+            <DialogDescription>Mettez à jour les informations du rendez-vous.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmitEdit} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="date">Date</Label>
+                <Input id="date" name="date" type="date" defaultValue={editingAppointment?.date} required />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="time">Heure</Label>
+                <Input id="time" name="time" type="time" defaultValue={editingAppointment?.time?.slice(0,5)} required />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="treatment">Type de soin</Label>
+              <Input id="treatment" name="treatment" defaultValue={editingAppointment?.type} required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="status">Statut</Label>
+              <Select name="status" defaultValue={editingAppointment?.status}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Sélectionner..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="scheduled">Programmé</SelectItem>
+                  <SelectItem value="confirmed">Confirmé</SelectItem>
+                  <SelectItem value="completed">Terminé</SelectItem>
+                  <SelectItem value="cancelled">Annulé</SelectItem>
+                  <SelectItem value="no-show">Absent</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="notes">Notes</Label>
+              <Textarea id="notes" name="notes" defaultValue={editingAppointment?.notes ?? ''} />
+            </div>
+            <div className="flex justify-end gap-3">
+              <Button type="button" variant="outline" onClick={() => { setOpenEdit(false); setEditingAppointment(null); }}>Annuler</Button>
+              <Button type="submit">Enregistrer</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Appointment Confirm */}
+      <AlertDialog open={openDelete} onOpenChange={setOpenDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer le rendez-vous</AlertDialogTitle>
+            <AlertDialogDescription>
+              Êtes-vous sûr de vouloir supprimer ce rendez-vous ? Cette action est irréversible.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDeleteAppointment} disabled={deleting}>
+              {deleting ? 'Suppression...' : 'Supprimer'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

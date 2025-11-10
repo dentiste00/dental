@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DentalPlanSelector } from "@/components/dental/DentalPlanSelector";
-import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { fetchJson } from "@/lib/api";
 
 interface PatientOption {
   id: string;
@@ -27,27 +27,31 @@ export default function DentalPlan() {
 
   useEffect(() => {
     (async () => {
-      const { data, error } = await supabase
-        .from("patients")
-        .select("id, first_name, last_name")
-        .order("first_name");
-      if (error) {
+      try {
+        const data = await fetchJson<PatientOption[]>(`/api/patients`);
+        const list = (data || []).map(p => ({ id: p.id, first_name: p.first_name, last_name: p.last_name }));
+        list.sort((a, b) => a.first_name.localeCompare(b.first_name));
+        setPatients(list);
+      } catch (e) {
         toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les patients" });
-      } else {
-        setPatients(data || []);
       }
     })();
   }, []);
 
   const loadPlanned = async (patientId: string) => {
     try {
-      const { data, error } = await supabase
-        .from("dental_treatments")
-        .select("id, tooth_number, treatment_type, treatment_date, notes")
-        .eq("patient_id", patientId)
-        .order("treatment_date", { ascending: false });
-      if (error) throw error;
-      setPlanned((data || []).filter((t) => (t.notes || "").startsWith("[PLAN]")) as PlanItem[]);
+      const data = await fetchJson<any[]>(`/api/treatments?patientId=${encodeURIComponent(patientId)}`);
+      const filtered = (data || [])
+        .map(t => ({
+          id: t.id,
+          tooth_number: t.tooth_number,
+          treatment_type: t.treatment_type,
+          treatment_date: t.treatment_date,
+          notes: t.notes,
+        }))
+        .filter((t) => (t.notes || "").startsWith("[PLAN]"));
+      filtered.sort((a, b) => (b.treatment_date || '').localeCompare(a.treatment_date || ''));
+      setPlanned(filtered as PlanItem[]);
     } catch (err) {
       console.error(err);
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger le plan" });

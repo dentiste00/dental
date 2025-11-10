@@ -26,9 +26,12 @@ const isLocalUrl = (u?: string) => {
 
 const useExplicit = explicit && explicit.length > 0 && (!isLocalUrl(explicit) || isLocalHost);
 
+// In Vite dev (port 8080), use same-origin so the dev proxy forwards /api to 4000.
+const isViteDev = typeof window !== 'undefined' && window.location && window.location.port === '8080';
+
 export const API_BASE = useExplicit
   ? explicit!
-  : (isLocalHost ? 'http://localhost:4000' : 'https://dentalpro-8ctq.onrender.com');
+  : (isViteDev ? '' : (isLocalHost ? 'http://localhost:4000' : 'https://dental-zefo.onrender.com'));
 
 if (env.DEV) {
   // Aide debug: savoir vers quelle base l'app pointe
@@ -38,14 +41,19 @@ if (env.DEV) {
 
 export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  const res = await fetch(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    credentials: 'include',
-  });
+  const headers = { 'Content-Type': 'application/json', ...(init?.headers || {}) } as Record<string, string>;
+  const res = await fetch(url, { ...init, headers, credentials: 'include' });
   if (!res.ok) {
     let msg = await res.text().catch(() => '');
     try { const j = JSON.parse(msg); msg = j.error || msg; } catch {}
+    const noAuthRedirect = String(headers['X-Skip-Auth-Redirect'] || headers['x-skip-auth-redirect'] || '').toLowerCase() === '1';
+    if (res.status === 401 && !path.includes('/auth/login') && !noAuthRedirect) {
+      // clear invalid cookie client-side and redirect to /auth
+      try { document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT'; } catch {}
+      if (typeof window !== 'undefined' && window.location.pathname !== '/auth') {
+        window.location.href = '/auth';
+      }
+    }
     throw new Error(msg || `HTTP ${res.status}`);
   }
   // 204 No Content: ne pas tenter de parser le JSON
