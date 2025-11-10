@@ -42,7 +42,7 @@ if (env.DEV) {
 export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   const headers = { 'Content-Type': 'application/json', ...(init?.headers || {}) } as Record<string, string>;
-  const res = await fetch(url, { ...init, headers, credentials: 'include' });
+  const res = await fetch(url, { ...init, headers, credentials: 'include', mode: 'cors' });
   if (!res.ok) {
     let msg = await res.text().catch(() => '');
     try { const j = JSON.parse(msg); msg = j.error || msg; } catch {}
