@@ -9,17 +9,23 @@ const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
 const TOKEN_TTL = 60 * 60 * 24 * 7; // 7 days
 
+const envMode = (process.env.NODE_ENV || '').toLowerCase();
+const isDevMode = envMode === 'development';
+
 const cookieSameSite = (() => {
   const raw = (process.env.COOKIE_SAMESITE || '').toLowerCase();
   if (['lax', 'strict', 'none'].includes(raw)) return raw as 'lax' | 'strict' | 'none';
-  return process.env.NODE_ENV === 'production' ? 'none' : 'lax';
+  // En dev local (proxy Vite) on peut rester en Lax, sinon None pour autoriser Netlify -> Koyeb.
+  return isDevMode ? 'lax' : 'none';
 })();
 
 const cookieSecure = (() => {
-  if (typeof process.env.COOKIE_SECURE === 'string') {
-    return process.env.COOKIE_SECURE.toLowerCase() === 'true';
+  const raw = process.env.COOKIE_SECURE;
+  if (typeof raw === 'string') {
+    const normalized = raw.toLowerCase();
+    return ['1', 'true', 'yes', 'on'].includes(normalized);
   }
-  return process.env.NODE_ENV === 'production';
+  return !isDevMode;
 })();
 
 const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
