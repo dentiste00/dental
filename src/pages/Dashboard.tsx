@@ -61,6 +61,8 @@ export default function Dashboard() {
       setLoadingRole(false);
     })();
   }, []);
+  const isAssistant = role === 'assistant';
+  const shouldLoadActivities = !!role && role !== 'assistant';
   
   // Récupérer les statistiques du tableau de bord
   const { 
@@ -172,6 +174,7 @@ export default function Dashboard() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     refetchInterval: 15000,
+    enabled: shouldLoadActivities,
   });
 
   // Gestion des erreurs
@@ -328,41 +331,45 @@ export default function Dashboard() {
                 </div>
               </div>
               
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <TodaysAppointments />
-                
-                <Card className="md:col-span-1 lg:col-span-2">
-                  <CardHeader>
-                    <CardTitle>Activité récente</CardTitle>
-                    <CardDescription>Les 5 dernières activités</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-3">
-                      {recentActivities.length > 0 ? (
-                        recentActivities.map((activity) => (
-                          <div 
-                            key={activity.id}
-                            className="flex items-start p-3 rounded-lg hover:bg-accent/50 transition-colors cursor-pointer"
-                            onClick={() => handleActivityClick(activity)}
-                          >
-                            <div className={`p-2 rounded-full ${getActivityIconColor(activity.type)}`}>
-                              {getActivityIcon(activity.type)}
+              <div className={isAssistant ? "grid gap-4 md:grid-cols-1 lg:grid-cols-1" : "grid gap-4 md:grid-cols-2 lg:grid-cols-3"}>
+                <div className={isAssistant ? "md:col-span-1 lg:col-span-1" : undefined}>
+                  <TodaysAppointments />
+                </div>
+
+                {!isAssistant && (
+                  <Card className="md:col-span-1 lg:col-span-2">
+                    <CardHeader>
+                      <CardTitle>Activité récente</CardTitle>
+                      <CardDescription>Les 5 dernières activités</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-3">
+                        {recentActivities.length > 0 ? (
+                          recentActivities.map((activity) => (
+                            <div 
+                              key={activity.id}
+                              className="flex items-start p-3 rounded-lg hover:bg-accent/50 transition-colors cursor-pointer"
+                              onClick={() => handleActivityClick(activity)}
+                            >
+                              <div className={`p-2 rounded-full ${getActivityIconColor(activity.type)}`}>
+                                {getActivityIcon(activity.type)}
+                              </div>
+                              <div className="ml-3 flex-1">
+                                <h4 className="text-sm font-medium">{activity.title}</h4>
+                                <p className="text-xs text-muted-foreground">{activity.description}</p>
+                              </div>
+                              <span className="text-xs text-muted-foreground">{activity.time}</span>
                             </div>
-                            <div className="ml-3 flex-1">
-                              <h4 className="text-sm font-medium">{activity.title}</h4>
-                              <p className="text-xs text-muted-foreground">{activity.description}</p>
-                            </div>
-                            <span className="text-xs text-muted-foreground">{activity.time}</span>
+                          ))
+                        ) : (
+                          <div className="text-center py-4 text-sm text-muted-foreground">
+                            Aucune activité récente
                           </div>
-                        ))
-                      ) : (
-                        <div className="text-center py-4 text-sm text-muted-foreground">
-                          Aucune activité récente
-                        </div>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
               </div>
 
               {/* Conteneurs: Ordonnance & Certificat médical */}

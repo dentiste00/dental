@@ -198,7 +198,7 @@ export function TodaysAppointments() {
         </p>
       </CardHeader>
       <CardContent className="flex-1 p-0">
-        <ScrollArea className="h-[300px] pr-4">
+        <ScrollArea className="h-[1000px] pr-4">
           <div className="space-y-4 p-4">
             {appointments.length > 0 ? (
               appointments.map((appointment) => {
