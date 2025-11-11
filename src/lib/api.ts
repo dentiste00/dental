@@ -31,7 +31,7 @@ const isViteDev = typeof window !== 'undefined' && window.location && window.loc
 
 export const API_BASE = useExplicit
   ? explicit!
-  : (isViteDev ? '' : (isLocalHost ? 'http://localhost:4000' : 'https://vocational-cybil-dentalpro-0e580699.koyeb.app'));
+  : (isViteDev ? '' : (isLocalHost ? 'http://localhost:4000' : 'https://dentalppro-production.up.railway.app'));
 
 if (env.DEV) {
   // Aide debug: savoir vers quelle base l'app pointe
