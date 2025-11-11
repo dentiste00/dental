@@ -8,7 +8,7 @@ import { fetchJson } from "@/lib/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { CheckCircle } from "lucide-react";
+import { CheckCircle, PenSquare } from "lucide-react";
 
 interface PatientData {
   id: string;
@@ -92,6 +92,7 @@ export function TodaysAppointments() {
   // Déclarer tous les hooks avant tout return conditionnel
   const latenessOptions = React.useMemo(() => Array.from({ length: 24 }, (_, i) => (i + 1) * 5), []); // 5..120
   const [completingId, setCompletingId] = React.useState<string | null>(null);
+  const [updatingId, setUpdatingId] = React.useState<string | null>(null);
 
   if (isLoading) {
     return (
@@ -156,21 +157,46 @@ export function TodaysAppointments() {
     }
   };
 
+  const handleToggleProgress = async (appointment: Appointment) => {
+    if (updatingId) return;
+    const nextStatus = appointment.status === 'scheduled' ? 'confirmed' : 'scheduled';
+    setUpdatingId(appointment.id);
+    try {
+      await fetchJson(`/api/appointments/${appointment.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(buildPayload(appointment, nextStatus)),
+      });
+      toast({
+        title: 'Statut mis à jour',
+        description: `Rendez-vous ${nextStatus === 'confirmed' ? 'confirmé' : 'replanifié'}.
+`
+      });
+      await refetch();
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+      queryClient.invalidateQueries({ queryKey: ['todaysAppointments'] });
+    } catch (e) {
+      console.error('Toggle appointment progress failed:', e);
+      toast({ variant: 'destructive', title: 'Erreur', description: 'Impossible de mettre à jour le statut.' });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const buildPayload = (appointment: Appointment, status: string) => ({
+    date: appointment.date || appointment.appointment_date,
+    time: appointment.time || `${(appointment.appointment_time || '').slice(0, 5)}:00`,
+    type: appointment.type,
+    status,
+    notes: appointment.notes ?? null,
+  });
+
   const handleMarkCompleted = async (appointment: Appointment) => {
     if (completingId) return; // évite les clics multiples
     setCompletingId(appointment.id);
     try {
-      const payload = {
-        date: appointment.date || appointment.appointment_date,
-        time: appointment.time || `${(appointment.appointment_time || '').slice(0,5)}:00`,
-        type: appointment.type,
-        status: 'completed',
-        notes: appointment.notes ?? null,
-      };
-
       await fetchJson(`/api/appointments/${appointment.id}`, {
         method: 'PUT',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(buildPayload(appointment, 'completed')),
       });
 
       toast({ title: 'Rendez-vous terminé', description: 'Le statut a été mis à jour.' });
@@ -277,16 +303,28 @@ export function TodaysAppointments() {
                           : "En attente"}
                       </span>
                       {appointment.status !== 'completed' && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-emerald-600 hover:text-emerald-700"
-                          onClick={() => handleMarkCompleted(appointment)}
-                          disabled={completingId === appointment.id}
-                          aria-label="Marquer comme terminé"
-                        >
-                          <CheckCircle className="h-4 w-4" />
-                        </Button>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-blue-600 hover:text-blue-700"
+                            onClick={() => handleToggleProgress(appointment)}
+                            disabled={updatingId === appointment.id || completingId === appointment.id}
+                            aria-label="Modifier le statut du rendez-vous"
+                          >
+                            <PenSquare className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-emerald-600 hover:text-emerald-700"
+                            onClick={() => handleMarkCompleted(appointment)}
+                            disabled={completingId === appointment.id || updatingId === appointment.id}
+                            aria-label="Marquer comme terminé"
+                          >
+                            <CheckCircle className="h-4 w-4" />
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </div>
