@@ -24,14 +24,22 @@ const isLocalUrl = (u?: string) => {
   }
 };
 
-const useExplicit = explicit && explicit.length > 0 && (!isLocalUrl(explicit) || isLocalHost);
+const preferSameOrigin = typeof window !== 'undefined' && !!window.location && (
+  window.location.hostname.endsWith('.vercel.app') ||
+  window.location.hostname.endsWith('.netlify.app') ||
+  window.location.hostname === 'dental-pro-tau.vercel.app'
+);
+
+const useExplicit = explicit && explicit.length > 0 && (!isLocalUrl(explicit) || isLocalHost) && !preferSameOrigin;
 
 // In Vite dev (port 8080), use same-origin so the dev proxy forwards /api to 4000.
 const isViteDev = typeof window !== 'undefined' && window.location && window.location.port === '8080';
 
 export const API_BASE = useExplicit
   ? explicit!
-  : (isViteDev ? '' : (isLocalHost ? 'http://localhost:4000' : 'https://dentalppro-production.up.railway.app'));
+  : (preferSameOrigin || isViteDev
+      ? ''
+      : (isLocalHost ? 'http://localhost:4000' : 'https://dentalppro-production.up.railway.app'));
 
 if (env.DEV) {
   // Aide debug: savoir vers quelle base l'app pointe
